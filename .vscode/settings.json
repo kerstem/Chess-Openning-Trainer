@@ -1,0 +1,26 @@
+{
+    // Rust Analyzer
+    "rust-analyzer.cargo.features": "all",
+    "rust-analyzer.check.command": "clippy",
+    "rust-analyzer.inlayHints.typeHints.enable": true,
+    "rust-analyzer.inlayHints.parameterHints.enable": true,
+    
+    // Editor
+    "editor.formatOnSave": true,
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.rulers": [100],
+    "editor.wordWrap": "on",
+    
+    // Files
+    "files.exclude": {
+        "**/target": true,
+        "**/node_modules": true
+    },
+    
+    // Terminal
+    "terminal.integrated.defaultProfile.windows": "PowerShell",
+    "terminal.integrated.fontSize": 14,
+    
+    // Tailwind (если используешь)
+    "tailwindCSS.emmetCompletions": true
+}
