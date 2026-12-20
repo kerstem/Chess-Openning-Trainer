@@ -7,7 +7,28 @@ use std::str::FromStr;
 
 /// Создать новый узел (добавить ход)
 pub fn create_node(conn: &Connection, new_node: &NewNode) -> Result<Node, rusqlite::Error> {
-    // Получаем родительский узел или начинаем с начальной позиции
+    // 1. Проверяем, нет ли уже такого хода у этого родителя
+    let existing: Option<Node> = conn
+        .query_row(
+            "SELECT id, repertoire_id, parent_id, fen, move_uci, move_san, is_player_move, color, depth, \
+                    total_games, white_wins, draws, black_wins, frequency, engine_eval, engine_best_move, \
+                    annotation, is_common_mistake, is_trap, is_bookmark, comment, created_at, updated_at \
+             FROM nodes \
+             WHERE repertoire_id = ?1 AND (parent_id IS ?2) AND move_uci = ?3",
+            params![
+                new_node.repertoire_id,
+                new_node.parent_id,
+                new_node.move_uci
+            ],
+            row_to_node,
+        )
+        .optional()?;
+
+    if let Some(node) = existing {
+        return Ok(node);
+    }
+
+    // 2. Родительский FEN
     let parent_fen = if let Some(parent_id) = new_node.parent_id {
         get_node_by_id(conn, parent_id)?
             .map(|n| n.fen)
@@ -16,12 +37,14 @@ pub fn create_node(conn: &Connection, new_node: &NewNode) -> Result<Node, rusqli
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string()
     };
 
-    // Применяем ход и получаем новую позицию
-    let (new_fen, san) = apply_move_to_fen(&parent_fen, &new_node.move_uci)
+    // 3. FEN после хода + SAN (если SAN не передан с фронта)
+    let (new_fen, computed_san) = apply_move_to_fen(&parent_fen, &new_node.move_uci)
         .map_err(rusqlite::Error::InvalidParameterName)?;
 
+    let san = new_node.move_san.clone().unwrap_or(computed_san);
+
     let color = if new_node.is_player_move {
-        "white" // если это ход игрока, значит игрок играет белыми (TODO: определять из репертуара)
+        "white"
     } else {
         "black"
     };
@@ -35,7 +58,7 @@ pub fn create_node(conn: &Connection, new_node: &NewNode) -> Result<Node, rusqli
     };
 
     conn.execute(
-        "INSERT INTO nodes (repertoire_id, parent_id, fen, move_uci, move_san, is_player_move, color, depth)
+        "INSERT INTO nodes (repertoire_id, parent_id, fen, move_uci, move_san, is_player_move, color, depth) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             new_node.repertoire_id,

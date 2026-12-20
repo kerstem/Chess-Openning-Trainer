@@ -71,12 +71,13 @@ export async function getChildren(repertoireId: number, parentId?: number): Prom
 }
 
 export async function addMove(params: {
-    repertoireId: number;
-    parentId?: number;
-    moveUci: string;
-    isPlayerMove: boolean;
+  repertoireId: number;
+  parentId?: number;
+  moveUci: string;
+  moveSan?: string;        // <-- добавь эту строку
+  isPlayerMove: boolean;
 }): Promise<Node> {
-    return await invoke('add_move', params);
+  return await invoke('add_move', params);
 }
 
 export async function deleteNode(nodeId: number): Promise<void> {

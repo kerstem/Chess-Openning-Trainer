@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { Chessground } from 'svelte5-chessground';
   import 'svelte5-chessground/style.css';
   import type { Api } from 'chessground/api';
@@ -10,7 +11,11 @@
     fen?: string;
     orientation?: 'white' | 'black';
     interactive?: boolean;
-    onMove?: (move: { from: string; to: string; promotion?: string }) => void;
+    onMove?: (move: {
+      from: string;
+      to: string;
+      promotion?: string;
+    }) => void | boolean | Promise<void | boolean>;
   }
 
   let {
@@ -20,7 +25,6 @@
     onMove,
   }: Props = $props();
 
-  // API-ссылка: по документации храним в $state.raw и не пересоздаём[reference:2]
   let api = $state.raw<Api | undefined>(undefined);
 
   function computeDests(fenStr: string): Dests {
@@ -42,33 +46,34 @@
     return fenStr.split(' ')[1] === 'b' ? 'black' : 'white';
   }
 
-  // Реактивные производные: новый Map при каждом изменении fen[reference:3]
-  let dests = $derived(interactive ? computeDests(fen) : new Map());
+  let dests = $derived(interactive ? computeDests(fen) : (new Map() as Dests));
   let turn = $derived(turnColor(fen));
 
-  function handleMove(from: string, to: string) {
-    // Определяем превращение сами: пешка на последнюю горизонталь
+  async function handleMove(from: string, to: string) {
     let promotion: string | undefined;
+
     try {
       const chess = new Chess(fen); // позиция ДО хода
       const piece = chess.get(from as Square);
       if (piece?.type === 'p' && (to[1] === '8' || to[1] === '1')) {
-        promotion = 'q'; // по умолчанию в ферзя
+        promotion = 'q';
       }
     } catch {
       // игнорируем
     }
 
-    onMove?.({ from, to, promotion });
+    const beforeFen = fen;
 
-    // Если родитель отклонил ход и не обновил fen — откатываем доску
-    // setTimeout даёт Svelte время обновить проп fen, если родитель его принял
-    setTimeout(() => {
-      if (api) {
-        // api.set с текущим (возможно, уже обновлённым) fen
-        api.set({ fen });
-      }
-    }, 0);
+    // Ждём, пока родитель обработает ход (в Editor это async-сохранение)
+    const result = await onMove?.({ from, to, promotion });
+
+    // Даём Svelte обновить проп fen, если родитель его поменял
+    await tick();
+
+    // Если ход отклонён или fen не изменился — возвращаем фигуру назад
+    if (result === false || fen === beforeFen) {
+      api?.set({ fen: beforeFen });
+    }
   }
 </script>
 
@@ -78,7 +83,7 @@
   bind:api
   coordinates={true}
   animationEnabled={true}
-  animationDuration={200}
+  animationDuration={180}
   highlightLastMove={true}
   highlightCheck={true}
   movableFree={false}
@@ -88,3 +93,16 @@
   onMove={handleMove}
   fit="width"
 />
+
+<style>
+  :global(.cg-wrap cg-board) {
+  background-color: #f0d9b5 !important;
+  background-image: conic-gradient(
+    #b58863 25%,
+    transparent 0 50%,
+    #b58863 0 75%,
+    transparent 0
+  ) !important;
+  background-size: 25% 25% !important;
+}
+</style>

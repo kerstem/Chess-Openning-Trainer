@@ -33,6 +33,7 @@ pub fn add_move(
     repertoire_id: i64,
     parent_id: Option<i64>,
     move_uci: String,
+    move_san: Option<String>, // <-- добавили
     is_player_move: bool,
 ) -> Result<Node, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
@@ -40,6 +41,7 @@ pub fn add_move(
         repertoire_id,
         parent_id,
         move_uci,
+        move_san,
         is_player_move,
     };
     db::nodes::create_node(&conn, &new_node).map_err(|e| e.to_string())

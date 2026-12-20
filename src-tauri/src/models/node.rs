@@ -37,8 +37,9 @@ pub struct Node {
 #[derive(Debug, Deserialize)]
 pub struct NewNode {
     pub repertoire_id: i64,
-    pub parent_id: Option<i64>, // None для корневого узла
+    pub parent_id: Option<i64>,
     pub move_uci: String,
+    pub move_san: Option<String>, // <-- новое поле
     pub is_player_move: bool,
 }
 

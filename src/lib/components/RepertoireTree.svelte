@@ -1,138 +1,439 @@
-<!-- src/lib/components/RepertoireTree.svelte -->
-
 <script lang="ts">
-    import type { NodeTree } from '$lib/api/tauri';
-    import RepertoireTree from './RepertoireTree.svelte';
+  import { tick } from 'svelte';
+  import type { NodeTree } from '$lib/api/tauri';
 
-    interface Props {
-        tree: NodeTree[];
-        selectedNodeId?: number;
-        onSelect?: (node: NodeTree) => void;
-        onDelete?: (node: NodeTree) => void;
+  interface Props {
+    tree: NodeTree[];
+    selectedNodeId?: number;
+    onSelect?: (node: NodeTree) => void;
+    onDelete?: (node: NodeTree) => void;
+  }
+
+  let { tree, selectedNodeId, onSelect, onDelete }: Props = $props();
+
+  let collapsed = $state<Record<number, boolean>>({});
+  let treeEl = $state<HTMLDivElement | undefined>(undefined);
+
+  function findPath(nodes: NodeTree[], targetId: number | undefined): number[] {
+    if (targetId === undefined) return [];
+    for (const n of nodes) {
+      if (n.id === targetId) return [n.id];
+      const sub = findPath(n.children ?? [], targetId);
+      if (sub.length) return [n.id, ...sub];
     }
+    return [];
+  }
 
-    let { tree, selectedNodeId, onSelect, onDelete }: Props = $props();
+  let selectedPath = $derived(findPath(tree, selectedNodeId));
+  let selectedAncestors = $derived(new Set(selectedPath.slice(0, -1)));
 
-    function handleClick(node: NodeTree) {
-        if (onSelect) onSelect(node);
-    }
+  interface LineNode {
+    node: NodeTree;
+    depth: number;
+  }
 
-    function handleDelete(e: MouseEvent, node: NodeTree) {
-        e.stopPropagation();
-        if (confirm(`Удалить ход ${node.move_san} и всю ветку?`)) {
-            if (onDelete) onDelete(node);
+  interface Line {
+    level: number;
+    nodes: LineNode[];
+    branchNodeId?: number;
+    collapsedBranch?: boolean;
+  }
+
+  function buildLines(
+    roots: NodeTree[],
+    selectedAncestors: Set<number>,
+    collapsed: Record<number, boolean>
+  ): Line[] {
+    const lines: Line[] = [];
+
+    function walk(node: NodeTree, depth: number, level: number) {
+      const lineNodes: LineNode[] = [];
+      let cur: NodeTree = node;
+      let curDepth = depth;
+      let branchId: number | undefined;
+      let isCollapsedBranch = false;
+
+      while (true) {
+        lineNodes.push({ node: cur, depth: curDepth });
+        const children = cur.children ?? [];
+
+        if (children.length === 0) break;
+
+        const isCollapsed =
+          !!collapsed[cur.id] && !selectedAncestors.has(cur.id);
+
+        if (children.length > 1) {
+          branchId = cur.id;
+          isCollapsedBranch = isCollapsed;
+          break;
         }
+
+        if (isCollapsed) break;
+        cur = children[0];
+        curDepth++;
+      }
+
+      lines.push({
+        level,
+        nodes: lineNodes,
+        branchNodeId: branchId,
+        collapsedBranch: isCollapsedBranch,
+      });
+
+      if (branchId !== undefined && !isCollapsedBranch) {
+        const branchChildren = cur.children ?? [];
+        for (const child of branchChildren) {
+          walk(child, curDepth + 1, level + 1);
+        }
+      }
     }
+
+    for (const root of roots) {
+      walk(root, 0, 0);
+    }
+
+    return lines;
+  }
+
+  let lines = $derived(buildLines(tree, selectedAncestors, collapsed));
+
+  function toggleCollapse(nodeId: number) {
+    if (selectedAncestors.has(nodeId)) return;
+    collapsed = { ...collapsed, [nodeId]: !collapsed[nodeId] };
+  }
+
+  function moveLabel(depth: number): string {
+    const num = Math.floor(depth / 2) + 1;
+    return depth % 2 === 0 ? `${num}.` : `${num}...`;
+  }
+
+  function findScrollContainer(el: HTMLElement): HTMLElement | null {
+    const known = el.closest('.tree-container') as HTMLElement | null;
+    if (known) return known;
+
+    let p = el.parentElement;
+    while (p) {
+      const s = getComputedStyle(p);
+      if (
+        /(auto|scroll)/.test(s.overflowY) ||
+        /(auto|scroll)/.test(s.overflowX)
+      ) {
+        return p;
+      }
+      p = p.parentElement;
+    }
+    return null;
+  }
+
+  function ensureSelectedVisible(
+    el: HTMLElement,
+    id: number,
+    behavior: ScrollBehavior = 'auto'
+  ) {
+    const container = findScrollContainer(el);
+    if (!container) return;
+
+    const target = el.querySelector<HTMLElement>(`[data-node-id="${id}"]`);
+    if (!target) return;
+
+    const cRect = container.getBoundingClientRect();
+    const rRect = target.getBoundingClientRect();
+    const pad = 16;
+
+    let top = container.scrollTop;
+    let left = container.scrollLeft;
+    let changed = false;
+
+    if (rRect.top < cRect.top + pad) {
+      top += rRect.top - (cRect.top + pad);
+      changed = true;
+    } else if (rRect.bottom > cRect.bottom - pad) {
+      top += rRect.bottom - (cRect.bottom - pad);
+      changed = true;
+    }
+
+    if (rRect.right > cRect.right - pad) {
+      left += rRect.right - (cRect.right - pad);
+      changed = true;
+    } else if (rRect.left < cRect.left + pad) {
+      left += rRect.left - (cRect.left + pad);
+      changed = true;
+    }
+
+    if (changed) {
+      container.scrollTo({
+        top: Math.max(0, top),
+        left: Math.max(0, left),
+        behavior,
+      });
+    }
+  }
+
+  $effect(() => {
+    const id = selectedNodeId;
+    const _lines = lines;
+    const el = treeEl;
+
+    if (id === undefined || !el) return;
+
+    let cancelled = false;
+
+    tick().then(() => {
+      if (cancelled) return;
+      requestAnimationFrame(() => {
+        if (cancelled) return;
+        ensureSelectedVisible(el, id, 'auto');
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const el = treeEl;
+    if (!el) return;
+
+    const container = findScrollContainer(el);
+    if (!container) return;
+
+    const ro = new ResizeObserver(() => {
+      const id = selectedNodeId;
+      if (id !== undefined) {
+        ensureSelectedVisible(el, id, 'auto');
+      }
+    });
+    ro.observe(container);
+
+    return () => ro.disconnect();
+  });
 </script>
 
-<div class="rep-tree">
-    {#each tree as node (node.id)}
-        <div class="branch">
-            <div
-                class="node {selectedNodeId === node.id ? 'sel' : ''}"
-                onclick={() => handleClick(node)}
-                onkeydown={(e) => e.key === 'Enter' && handleClick(node)}
-                role="button"
-                tabindex="0"
-                title={node.comment ?? ''}
-            >
-                <span class="num">{Math.floor(node.depth / 2) + 1}{node.depth % 2 === 0 ? '.' : '…'}</span>
-                <span class="san {node.is_player_move ? 'mine' : 'opp'}">{node.move_san}</span>
+<div class="tree" bind:this={treeEl}>
+  {#each lines as line, li (li)}
+    <div class="tree-line">
+      {#each Array(line.level) as _, g}
+        <span class="guide-col" aria-hidden="true"></span>
+      {/each}
 
-                {#if node.is_common_mistake}<span class="dot" title="Частая ошибка">❌</span>{/if}
-                {#if node.is_trap}<span class="dot" title="Ловушка">🪤</span>{/if}
-                {#if node.is_bookmark}<span class="dot" title="Закладка">📌</span>{/if}
-                {#if node.comment}<span class="dot" title="Комментарий">💬</span>{/if}
+      {#if line.branchNodeId !== undefined}
+        <button
+          type="button"
+          class={['branch-toggle', line.collapsedBranch && 'collapsed']}
+          disabled={selectedAncestors.has(line.branchNodeId)}
+          onclick={(e) => {
+            e.stopPropagation();
+            toggleCollapse(line.branchNodeId!);
+          }}
+          title={selectedAncestors.has(line.branchNodeId)
+            ? 'Ветка содержит текущий ход'
+            : line.collapsedBranch
+              ? 'Развернуть ветку'
+              : 'Свернуть ветку'}
+        >
+          {line.collapsedBranch ? '+' : '−'}
+        </button>
+      {:else}
+        <span class="branch-spacer" aria-hidden="true"></span>
+      {/if}
 
-                <button class="del" onclick={(e) => handleDelete(e, node)} title="Удалить ветку">✕</button>
-            </div>
-
-            {#if node.children.length > 0}
-                <div class="kids">
-                    <RepertoireTree
-                        tree={node.children}
-                        {selectedNodeId}
-                        {onSelect}
-                        {onDelete}
-                    />
-                </div>
+      <div class="line-moves">
+        {#each line.nodes as item (item.node.id)}
+          <span
+            class={[
+              'move',
+              item.node.id === selectedNodeId && 'selected',
+              item.node.is_player_move ? 'ours' : 'theirs',
+            ]}
+            data-node-id={item.node.id}
+            role="button"
+            tabindex="0"
+            onclick={() => onSelect?.(item.node)}
+            onkeydown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelect?.(item.node);
+              }
+            }}
+          >
+            <span class="move-number">{moveLabel(item.depth)}</span>
+            <span class="move-san">
+              {item.node.move_san || item.node.move_uci}
+            </span>
+            {#if item.node.id === selectedNodeId && onDelete}
+              <button
+                type="button"
+                class="delete-btn"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  onDelete?.(item.node);
+                }}
+                title="Удалить узел"
+              >
+                ×
+              </button>
             {/if}
-        </div>
-    {/each}
+          </span>
+        {/each}
+      </div>
+    </div>
+  {/each}
 </div>
 
 <style>
-    .rep-tree {
-        font-family: 'Courier New', monospace;
-        user-select: none;
-        font-size: 12px;
-    }
+  .tree {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: max-content;
+    min-width: 100%;
+    padding: 4px 10px 10px 2px;
+  }
 
-    .node {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 2px 6px;
-        margin: 1px 0;
-        border-radius: 4px;
-        cursor: pointer;
-        line-height: 18px;
-    }
+  .tree-line {
+    display: flex;
+    align-items: stretch;
+    white-space: nowrap;
+    min-width: 100%;
+    box-sizing: border-box;
+  }
 
-    .node:hover {
-        background: #16213e;
-    }
+  .guide-col {
+    width: 16px;
+    flex: 0 0 16px;
+    border-left: 1px solid #2a2a3e;
+    box-sizing: border-box;
+  }
 
-    .node.sel {
-        background: #0f3460;
-        outline: 1px solid #4fc3f7;
-    }
+  .branch-toggle,
+  .branch-spacer {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 14px;
+    align-self: center;
+    margin: 0 6px 0 2px;
+  }
 
-    .num {
-        color: #666;
-        min-width: 26px;
-        font-size: 11px;
-    }
+  .branch-toggle {
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 1px solid #6c7085;
+    background: #1a1a2e;
+    color: #9aa0b5;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color 0.12s, color 0.12s, background 0.12s;
+  }
 
-    .san {
-        font-weight: 600;
-    }
+  .branch-toggle:hover:not(:disabled) {
+    border-color: #3d7eff;
+    color: #cfd8ff;
+    background: #20203a;
+  }
 
-    .san.mine {
-        color: #eee;        /* наши ходы — яркие */
-    }
+  .branch-toggle:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
 
-    .san.opp {
-        color: #8899aa;     /* ходы соперника — приглушённые */
-    }
+  .branch-toggle.collapsed {
+    color: #cfd8ff;
+    border-color: #3d7eff;
+  }
 
-    .dot {
-        font-size: 10px;
-    }
+  .line-moves {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    padding: 2px 0;
+    min-width: 0;
+  }
 
-    .del {
-        margin-left: auto;
-        background: transparent;
-        border: none;
-        color: #888;
-        cursor: pointer;
-        font-size: 11px;
-        padding: 0 4px;
-        opacity: 0;
-    }
+  .move {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 1px 3px;
+    margin-right: 4px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    color: #9aa0b5;
+    font-size: 13px;
+    line-height: 1.45;
+    outline: none;
+    white-space: nowrap;
+    background: transparent;
+    transition: background 0.1s, border-color 0.1s;
+  }
 
-    .node:hover .del {
-        opacity: 0.7;
-    }
+  .move:hover {
+    background: #20203a;
+  }
 
-    .del:hover {
-        opacity: 1 !important;
-        color: #e94560;
-    }
+  .move:focus-visible {
+    border-color: #2d5f9e;
+  }
 
-    .kids {
-        margin-left: 10px;
-        border-left: 1px solid #2a2a3e;
-        padding-left: 6px;
-    }
+  .move.selected {
+    background: #17345c;
+    border-color: #2d5f9e;
+    color: #e6eeff;
+  }
+
+  .move.ours .move-san {
+    color: #cfd8ff;
+    font-weight: 600;
+  }
+
+  .move.theirs .move-san {
+    color: #9aa0b5;
+    font-weight: 400;
+  }
+
+  .move.selected .move-san {
+    color: #ffffff;
+  }
+
+  .move-number {
+    flex-shrink: 0;
+    color: #6c7085;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .move.selected .move-number {
+    color: #9bb7ff;
+  }
+
+  .move-san {
+    white-space: nowrap;
+  }
+
+  .delete-btn {
+    margin-left: 2px;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-radius: 3px;
+    color: #8a8aa0;
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  .delete-btn:hover {
+    background: #3a1f2a;
+    color: #ff8a9a;
+  }
 </style>

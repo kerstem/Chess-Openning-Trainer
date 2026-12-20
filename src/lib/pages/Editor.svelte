@@ -1,337 +1,683 @@
-<!-- src/lib/pages/Editor.svelte -->
-
 <script lang="ts">
-    import { onMount } from 'svelte';
-    import ChessBoard from '$lib/components/ChessBoard.svelte';
-    import RepertoireTree from '$lib/components/RepertoireTree.svelte';
-    import { currentRepertoire } from '$lib/stores/app';
-    import { getRepertoireTree, addMove, deleteNode } from '$lib/api/tauri';
-    import type { NodeTree, Repertoire } from '$lib/api/tauri';
-    import { START_FEN } from '$lib/chess';
+  import { onMount, onDestroy } from 'svelte';
+  import { Chess } from 'chess.js';
+  import ChessBoard from '$lib/components/ChessBoard.svelte';
+  import RepertoireTree from '$lib/components/RepertoireTree.svelte';
+  import { currentRepertoire } from '$lib/stores/app';
+  import { getRepertoireTree, addMove, deleteNode } from '$lib/api/tauri';
+  import type { NodeTree, Repertoire } from '$lib/api/tauri';
+  import { START_FEN } from '$lib/chess';
 
-    let repertoire = $state<Repertoire | null>(null);
-    let tree = $state<NodeTree[]>([]);
-    let selectedNode = $state<NodeTree | null>(null);
-    let currentFen = $state(START_FEN);
-    let boardOrientation = $state<'white' | 'black'>('white');
-    let boardSize = $state(560);
+  let repertoire = $state<Repertoire | null>(null);
+  let tree = $state<NodeTree[]>([]);
+  let selectedNode = $state<NodeTree | null>(null);
+  let currentFen = $state(START_FEN);
+  let boardOrientation = $state<'white' | 'black'>('white');
 
-    let chessBoard: ChessBoard;
+  // Размер доски
+  const MIN_BOARD = 280;
+  const DEFAULT_BOARD = 520;
+  let boardSize = $state(DEFAULT_BOARD);
+  let isResizing = $state(false);
+  let resizeStartX = 0;
+  let resizeStartY = 0;
+  let resizeStartSize = DEFAULT_BOARD;
 
-    onMount(async () => {
-        if ($currentRepertoire) {
-            repertoire = $currentRepertoire;
-            // Ориентация по цвету репертуара
-            boardOrientation = repertoire.color === 'black' ? 'black' : 'white';
-            await loadTree();
-        }
-    });
+  // Ширина левой панели (дерева) + разделитель
+  const MIN_TREE = 220;
+  const MAX_TREE = 620;
+  const DEFAULT_TREE = 340;
+  let treeWidth = $state(DEFAULT_TREE);
+  let isTreeResizing = $state(false);
+  let treeResizeStartX = 0;
+  let treeResizeStartWidth = DEFAULT_TREE;
 
-    // Перевернуть доску вручную
-    function flipBoard() {
-        boardOrientation = boardOrientation === 'white' ? 'black' : 'white';
-        console.log('flipBoard →', boardOrientation);
+  onMount(async () => {
+    if ($currentRepertoire) {
+      repertoire = $currentRepertoire;
+      boardOrientation = repertoire.color === 'black' ? 'black' : 'white';
+      await loadTree();
     }
+  });
 
-    // Изменение размера
-    function changeSize(delta: number) {
-        boardSize = Math.min(800, Math.max(320, boardSize + delta));
+  onDestroy(() => {
+    stopResize();
+    stopTreeResize();
+  });
+
+  function flipBoard() {
+    boardOrientation = boardOrientation === 'white' ? 'black' : 'white';
+  }
+
+  function findNode(nodes: NodeTree[], id: number): NodeTree | null {
+    for (const n of nodes) {
+      if (n.id === id) return n;
+      const found = findNode(n.children, id);
+      if (found) return found;
     }
+    return null;
+  }
 
-    async function loadTree() {
-        if (!repertoire) return;
-        tree = await getRepertoireTree(repertoire.id);
-    }
-
-    function handleSelectNode(node: NodeTree) {
-        selectedNode = node;
-        currentFen = node.fen;
-        chessBoard?.setPosition(node.fen);
-    }
-
-    async function handleAddMove(move: { from: string; to: string; promotion?: string }) {
-        if (!repertoire) return;
-
-        const moveUci = move.from + move.to + (move.promotion || '');
-        const parentId = selectedNode?.id ?? undefined;
-        const isPlayerMove = selectedNode ? !selectedNode.is_player_move : true;
-
+  function normalizeTreeSans(nodes: NodeTree[], parentFen: string) {
+    for (const node of nodes) {
+      const uci = node.move_uci;
+      if (uci && /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(uci)) {
         try {
-            // Проверяем есть ли уже такой ход среди дочерних узлов
-            if (selectedNode) {
-                const existingChild = selectedNode.children.find(
-                    child => child.move_uci === moveUci
-                );
-                
-                if (existingChild) {
-                    handleSelectNode(existingChild);
-                    return;
-                }
-            }
-
-            const newNode = await addMove({
-                repertoireId: repertoire.id,
-                parentId,
-                moveUci,
-                isPlayerMove,
-            });
-
-            await loadTree();
-
-            setTimeout(() => {
-                const findNode = (nodes: NodeTree[]): NodeTree | null => {
-                    for (const n of nodes) {
-                        if (n.id === newNode.id) return n;
-                        const found = findNode(n.children);
-                        if (found) return found;
-                    }
-                    return null;
-                };
-                const found = findNode(tree);
-                if (found) handleSelectNode(found);
-            }, 100);
-        } catch (error) {
-            console.error('Ошибка добавления хода:', error);
-            alert(`Невозможно добавить ход: ${error}`);
+          const chess = new Chess(parentFen);
+          const res = chess.move({
+            from: uci.slice(0, 2),
+            to: uci.slice(2, 4),
+            promotion: uci.length > 4 ? uci[4] : undefined,
+          });
+          if (res?.san) node.move_san = res.san;
+        } catch {
+          // оставляем как есть
         }
+      }
+      normalizeTreeSans(node.children, node.fen || parentFen);
     }
+  }
 
-    async function handleDeleteNode(node: NodeTree) {
-        try {
-            await deleteNode(node.id);
-            await loadTree();
-            
-            if (selectedNode?.id === node.id) {
-                selectedNode = null;
-                currentFen = START_FEN;
-                chessBoard?.setPosition('start');
-            }
-        } catch (error) {
-            console.error('Ошибка удаления:', error);
-        }
-    }
+  async function loadTree() {
+    if (!repertoire) return;
 
-    function handleBackToStart() {
+    tree = await getRepertoireTree(repertoire.id);
+    normalizeTreeSans(tree, START_FEN);
+
+    if (selectedNode) {
+      const fresh = findNode(tree, selectedNode.id);
+      if (fresh) {
+        selectedNode = fresh;
+        currentFen = fresh.fen;
+      } else {
         selectedNode = null;
-        currentFen = START_FEN;          // было: 'start'
-        chessBoard?.setPosition(START_FEN);
+        currentFen = START_FEN;
+      }
+    }
+  }
+
+  function handleSelectNode(node: NodeTree) {
+    selectedNode = node;
+    currentFen = node.fen;
+  }
+
+  function normalizeUci(uci: string): string {
+    return uci.trim().toLowerCase();
+  }
+
+  async function handleAddMove(move: { from: string; to: string; promotion?: string }) {
+    if (!repertoire) return false;
+
+    const moveUci = normalizeUci(move.from + move.to + (move.promotion || ''));
+
+    const siblings = selectedNode ? selectedNode.children : tree;
+    const existingChild = siblings.find(
+      (child) => normalizeUci(child.move_uci) === moveUci
+    );
+
+    if (existingChild) {
+      handleSelectNode(existingChild);
+      return true;
     }
 
-    function getOrientation(): 'white' | 'black' {
-        return repertoire?.color === 'black' ? 'black' : 'white';
+    const prevFen = currentFen;
+    let nextFen: string;
+    let moveSan: string;
+
+    try {
+      const chess = new Chess(currentFen);
+      const moveObj: { from: string; to: string; promotion?: string } = {
+        from: move.from,
+        to: move.to,
+      };
+      if (move.promotion) moveObj.promotion = move.promotion;
+
+      const result = chess.move(moveObj);
+      nextFen = chess.fen();
+      moveSan = result.san;
+    } catch (e) {
+      console.error('Невалидный ход:', e);
+      return false;
     }
+
+    currentFen = nextFen;
+
+    const prevTurn = prevFen.split(' ')[1] === 'b' ? 'black' : 'white';
+    const isPlayerMove = prevTurn === repertoire.color;
+
+    const parentId = selectedNode?.id ?? undefined;
+
+    try {
+      const newNode = await addMove({
+        repertoireId: repertoire.id,
+        parentId,
+        moveUci,
+        moveSan,
+        isPlayerMove,
+      });
+
+      await loadTree();
+
+      const found = findNode(tree, newNode.id);
+      if (found) {
+        selectedNode = found;
+        currentFen = found.fen;
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Ошибка добавления хода:', error);
+      currentFen = prevFen;
+      alert(`Невозможно добавить ход: ${error}`);
+      return false;
+    }
+  }
+
+  async function handleDeleteNode(node: NodeTree) {
+    try {
+      const wasSelected = selectedNode?.id === node.id;
+      await deleteNode(node.id);
+
+      if (wasSelected) {
+        selectedNode = null;
+        currentFen = START_FEN;
+      }
+
+      await loadTree();
+    } catch (error) {
+      console.error('Ошибка удаления:', error);
+    }
+  }
+
+  function handleBackToStart() {
+    selectedNode = null;
+    currentFen = START_FEN;
+  }
+
+  // --- Ресайз доски (правый нижний угол) ---
+
+  function getMaxBoardSize(): number {
+    const byHeight = typeof window !== 'undefined' ? window.innerHeight - 190 : 800;
+    const byWidth = typeof window !== 'undefined' ? window.innerWidth - 430 : 800;
+    return Math.max(MIN_BOARD, Math.min(820, byHeight, byWidth));
+  }
+
+  function startResize(e: PointerEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    isResizing = true;
+    resizeStartX = e.clientX;
+    resizeStartY = e.clientY;
+    resizeStartSize = boardSize;
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    window.addEventListener('pointermove', onResizeMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
+  }
+
+  function onResizeMove(e: PointerEvent) {
+    if (!isResizing) return;
+    const dx = e.clientX - resizeStartX;
+    const dy = e.clientY - resizeStartY;
+    const delta = Math.max(dx, dy);
+    const next = Math.round(resizeStartSize + delta);
+    boardSize = Math.max(MIN_BOARD, Math.min(getMaxBoardSize(), next));
+  }
+
+  function stopResize() {
+    if (!isResizing) return;
+    isResizing = false;
+    window.removeEventListener('pointermove', onResizeMove);
+    window.removeEventListener('pointerup', stopResize);
+    window.removeEventListener('pointercancel', stopResize);
+  }
+
+  function resetBoardSize() {
+    boardSize = Math.min(DEFAULT_BOARD, getMaxBoardSize());
+  }
+
+  function handleHandleKeydown(e: KeyboardEvent) {
+    const step = e.shiftKey ? 40 : 20;
+    let next = boardSize;
+
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next += step;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next -= step;
+    else return;
+
+    e.preventDefault();
+    boardSize = Math.max(MIN_BOARD, Math.min(getMaxBoardSize(), next));
+  }
+
+  // --- Ресайз ширины дерева (вертикальный разделитель) ---
+
+  function getMaxTreeWidth(): number {
+    const byWindow = typeof window !== 'undefined' ? window.innerWidth - 360 : MAX_TREE;
+    return Math.max(MIN_TREE, Math.min(MAX_TREE, byWindow));
+  }
+
+  function startTreeResize(e: PointerEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    isTreeResizing = true;
+    treeResizeStartX = e.clientX;
+    treeResizeStartWidth = treeWidth;
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    window.addEventListener('pointermove', onTreeResizeMove);
+    window.addEventListener('pointerup', stopTreeResize);
+    window.addEventListener('pointercancel', stopTreeResize);
+  }
+
+  function onTreeResizeMove(e: PointerEvent) {
+    if (!isTreeResizing) return;
+    const dx = e.clientX - treeResizeStartX;
+    const next = Math.round(treeResizeStartWidth + dx);
+    treeWidth = Math.max(MIN_TREE, Math.min(getMaxTreeWidth(), next));
+  }
+
+  function stopTreeResize() {
+    if (!isTreeResizing) return;
+    isTreeResizing = false;
+    window.removeEventListener('pointermove', onTreeResizeMove);
+    window.removeEventListener('pointerup', stopTreeResize);
+    window.removeEventListener('pointercancel', stopTreeResize);
+  }
+
+  function resetTreeWidth() {
+    treeWidth = Math.min(DEFAULT_TREE, getMaxTreeWidth());
+  }
+
+  function handleDividerKeydown(e: KeyboardEvent) {
+    const step = e.shiftKey ? 40 : 20;
+    let next = treeWidth;
+
+    if (e.key === 'ArrowRight') next += step;
+    else if (e.key === 'ArrowLeft') next -= step;
+    else return;
+
+    e.preventDefault();
+    treeWidth = Math.max(MIN_TREE, Math.min(getMaxTreeWidth(), next));
+  }
 </script>
 
 <div class="editor">
-    <div class="editor-header">
-        <h2>Редактор репертуара</h2>
-        {#if repertoire}
-            <div class="repertoire-info">
-                {repertoire.name} · {repertoire.color === 'white' ? '⬜ Белые' : '⬛ Чёрные'}
-            </div>
+  <div class="editor-content">
+    <!-- ЛЕВАЯ КОЛОНКА: дерево + инфо о репертуаре -->
+    <aside class="tree-panel" style:width={`${treeWidth}px`}>
+      <div class="panel-header">
+        <h3>Дерево ходов</h3>
+        <button onclick={handleBackToStart} class="btn-small">
+          🏠 Начало
+        </button>
+      </div>
+
+      {#if repertoire}
+        <div class="tree-repertoire">
+          <span class="rep-name" title={repertoire.name}>{repertoire.name}</span>
+          <span class="rep-color">
+            {repertoire.color === 'white' ? '⬜ Белые' : '⬛ Чёрные'}
+          </span>
+        </div>
+      {/if}
+
+      <div class="tree-container">
+        {#if tree.length > 0}
+          <RepertoireTree
+            {tree}
+            selectedNodeId={selectedNode?.id}
+            onSelect={handleSelectNode}
+            onDelete={handleDeleteNode}
+          />
+        {:else}
+          <p class="empty">Дерево пустое. Сделай первый ход на доске!</p>
         {/if}
+      </div>
+    </aside>
+
+    <!-- ВЕРТИКАЛЬНЫЙ РАЗДЕЛИТЕЛЬ -->
+    <div
+      class={['split-divider', isTreeResizing && 'active']}
+      role="slider"
+      aria-orientation="horizontal"
+      aria-label="Ширина дерева ходов"
+      aria-valuemin={MIN_TREE}
+      aria-valuemax={getMaxTreeWidth()}
+      aria-valuenow={treeWidth}
+      tabindex="0"
+      onpointerdown={startTreeResize}
+      ondblclick={resetTreeWidth}
+      onkeydown={handleDividerKeydown}
+      title="Потяни влево/вправо. Двойной клик — сброс"
+    >
+      <span class="divider-grip"></span>
     </div>
 
-    <div class="editor-content">
-        <div class="tree-panel">
-            <div class="panel-header">
-                <h3>Дерево ходов</h3>
-                <button onclick={handleBackToStart} class="btn-small">
-                    🏠 Начало
-                </button>
-            </div>
-            <div class="tree-container">
-                {#if tree.length > 0}
-                    <RepertoireTree 
-                        {tree} 
-                        selectedNodeId={selectedNode?.id}
-                        onSelect={handleSelectNode}
-                        onDelete={handleDeleteNode}
-                    />
-                {:else}
-                    <p class="empty">Дерево пустое. Сделай первый ход на доске!</p>
-                {/if}
-            </div>
+    <!-- ПРАВАЯ КОЛОНКА: доска -->
+    <main class="board-panel">
+      <div class="board-controls">
+        <button onclick={flipBoard} class="btn-small">
+          ⟳ Перевернуть
+        </button>
+        <span class="size-badge">{boardSize}×{boardSize}</span>
+      </div>
+
+      <div class="board-frame">
+        <div
+          class="board-wrapper"
+          style:width={`${boardSize}px`}
+          style:height={`${boardSize}px`}
+        >
+          <ChessBoard
+            fen={currentFen}
+            orientation={boardOrientation}
+            interactive={true}
+            onMove={handleAddMove}
+          />
         </div>
 
-        <div class="board-panel">
-            <div class="board-controls">
-                <button onclick={flipBoard} class="btn-small">
-                    ⟳ Перевернуть
-                </button>
-            </div>
-
-            <div class="board-resizer">
-                <ChessBoard 
-                    bind:this={chessBoard}
-                    fen={currentFen}
-                    orientation={boardOrientation}
-                    interactive={true}
-                    onMove={handleAddMove}
-                />
-            </div>
-            
-            <div class="move-info">
-                {#if selectedNode}
-                    <p>
-                        <strong>Последний ход:</strong> {selectedNode.move_san} 
-                        ({selectedNode.is_player_move ? 'наш' : 'соперника'})
-                    </p>
-                    {#if selectedNode.comment}
-                        <p class="comment">💬 {selectedNode.comment}</p>
-                    {/if}
-                {:else}
-                    <p>Начальная позиция. Перетащи фигуру чтобы сделать ход.</p>
-                {/if}
-            </div>
+        <!-- Lichess-style ручка ресайза доски -->
+        <div
+          class={['resize-handle', isResizing && 'active']}
+          role="slider"
+          aria-label="Размер доски"
+          aria-valuemin={MIN_BOARD}
+          aria-valuemax={getMaxBoardSize()}
+          aria-valuenow={boardSize}
+          tabindex="0"
+          onpointerdown={startResize}
+          ondblclick={resetBoardSize}
+          onkeydown={handleHandleKeydown}
+          title="Потяни для изменения размера. Двойной клик — сброс"
+        >
+          <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
+            <path
+              d="M3 15 L15 3 M7 15 L15 7 M11 15 L15 11"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            />
+          </svg>
         </div>
-    </div>
+      </div>
+
+      <div class="move-info">
+        {#if selectedNode}
+          <p>
+            <strong>Последний ход:</strong> {selectedNode.move_san}
+            ({selectedNode.is_player_move ? 'наш' : 'соперника'})
+          </p>
+          {#if selectedNode.comment}
+            <p class="comment">💬 {selectedNode.comment}</p>
+          {/if}
+        {:else}
+          <p>Начальная позиция. Перетащи фигуру чтобы сделать ход.</p>
+        {/if}
+      </div>
+    </main>
+  </div>
 </div>
 
 <style>
-    .editor {
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-    }
+  :global(html),
+  :global(body) {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+  }
 
-    .editor-header {
-        padding: 16px 20px;
-        border-bottom: 1px solid #2a2a3e;
-        flex-shrink: 0;
-    }
+  .editor {
+    height: 100%;
+    max-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-sizing: border-box;
+    color: #e0e0e0;
+    background: #0f0f1e;
+  }
 
-    h2 {
-        color: #e0e0e0;
-        margin: 0 0 8px 0;
-    }
+  .editor *,
+  .editor *::before,
+  .editor *::after {
+    box-sizing: border-box;
+  }
 
-    .repertoire-info {
-        color: #888;
-        font-size: 14px;
-    }
+  .editor-content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 0;
+    padding: 14px;
+    overflow: hidden;
+  }
 
-    .editor-content {
-        flex: 1;
-        display: flex;
-        gap: 20px;
-        padding: 20px;
-        min-height: 0;
-        overflow: hidden;
-    }
+  .tree-panel {
+    flex-shrink: 0;
+    background: #1a1a2e;
+    border: 1px solid #2a2a3e;
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+    min-width: 0;
+  }
 
-    .tree-panel {
-        width: 320px;
-        flex-shrink: 0;
-        background: #1a1a2e;
-        border-radius: 12px;
-        padding: 16px;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-    }
+  .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    flex-shrink: 0;
+    gap: 8px;
+  }
 
-    .panel-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 12px;
-        flex-shrink: 0;
-    }
+  .panel-header h3 {
+    margin: 0;
+    color: #e0e0e0;
+    font-size: 15px;
+    white-space: nowrap;
+  }
 
-    .panel-header h3 {
-        margin: 0;
-        color: #e0e0e0;
-        font-size: 16px;
-    }
+  /* Название репертуара внутри дерева */
+  .tree-repertoire {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    margin-bottom: 10px;
+    background: #131324;
+    border: 1px solid #2a2a3e;
+    border-radius: 8px;
+    font-size: 12px;
+    flex-shrink: 0;
+    min-width: 0;
+  }
 
-    .btn-small {
-        padding: 6px 12px;
-        background: #0f3460;
-        color: #fff;
-        border: none;
-        border-radius: 6px;
-        cursor: pointer;
-        font-size: 12px;
-    }
+  .rep-name {
+    color: #cfd8ff;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
 
-    .tree-container {
-        flex: 1;
-        overflow-y: auto;
-        overflow-x: hidden;
-        padding-right: 8px;
-        min-height: 0;
-    }
+  .rep-color {
+    color: #8a8aa0;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
 
-    .empty {
-        color: #666;
-        text-align: center;
-        font-style: italic;
-        margin-top: 40px;
-    }
+  .btn-small {
+    padding: 6px 12px;
+    background: #0f3460;
+    color: #fff;
+    border: 1px solid #1f4e8c;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    font-family: inherit;
+    line-height: 1.2;
+    transition: background 0.15s;
+  }
 
-    .board-panel {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 20px;
-        min-width: 0;
-        overflow: auto;
-    }
+  .btn-small:hover {
+    background: #154880;
+  }
 
-    .board-controls {
-        display: flex;
-        gap: 12px;
-        flex-wrap: wrap;
-    }
+  .empty {
+    color: #666;
+    text-align: center;
+    font-style: italic;
+    margin-top: 40px;
+  }
 
-    .board-resizer {
-        resize: horizontal;      /* тянем только в сторону */
-        overflow: hidden;        /* обязательно для resize */
-        aspect-ratio: 1 / 1;     /* высота всегда = ширине */
-        width: 520px;
-        min-width: 320px;
-        max-width: 75vh;         /* не выше окна */
-        border: 2px solid #2a2a3e;
-        border-radius: 8px;
-    }
+  /* Вертикальный разделитель */
+  .split-divider {
+    width: 12px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: col-resize;
+    user-select: none;
+    touch-action: none;
+    color: #2a2a3e;
+  }
 
-    .move-info {
-        padding: 16px;
-        background: #1a1a2e;
-        border-radius: 8px;
-        max-width: 600px;
-        width: 100%;
-    }
+  .divider-grip {
+    width: 4px;
+    height: 44px;
+    border-radius: 2px;
+    background: #2a2a3e;
+    transition: background 0.15s, height 0.15s;
+  }
 
-    .move-info p {
-        margin: 8px 0;
-        color: #ccc;
-    }
+  .split-divider:hover .divider-grip,
+  .split-divider.active .divider-grip,
+  .split-divider:focus-visible .divider-grip {
+    background: #3d7eff;
+    height: 72px;
+  }
 
-    .comment {
-        font-style: italic;
-        color: #aaa !important;
-    }
+  .split-divider:focus-visible {
+    outline: none;
+  }
 
-    /* Кастомный стиль для scrollbar */
-    .tree-container::-webkit-scrollbar {
-        width: 8px;
-    }
+  .board-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 6px 28px 28px 6px;
+  }
 
-    .tree-container::-webkit-scrollbar-track {
-        background: #0f0f1e;
-        border-radius: 4px;
-    }
+  .board-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
 
-    .tree-container::-webkit-scrollbar-thumb {
-        background: #2a2a3e;
-        border-radius: 4px;
-    }
+  .size-badge {
+    font-size: 12px;
+    color: #8a8aa0;
+    font-variant-numeric: tabular-nums;
+  }
 
-    .tree-container::-webkit-scrollbar-thumb:hover {
-        background: #3a3a4e;
-    }
+  .board-frame {
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .board-wrapper {
+    border: 2px solid #2a2a3e;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #111;
+  }
+
+  .resize-handle {
+    position: absolute;
+    right: -20px;
+    bottom: -20px;
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #6a6a85;
+    cursor: nwse-resize;
+    user-select: none;
+    touch-action: none;
+    border-radius: 6px;
+    transition: color 0.15s, background 0.15s;
+  }
+
+  .resize-handle:hover,
+  .resize-handle.active,
+  .resize-handle:focus-visible {
+    color: #9bb7ff;
+    background: rgba(61, 126, 255, 0.14);
+    outline: none;
+  }
+
+  .move-info {
+    padding: 12px 16px;
+    background: #1a1a2e;
+    border: 1px solid #2a2a3e;
+    border-radius: 8px;
+    max-width: 600px;
+    width: 100%;
+    flex-shrink: 0;
+  }
+
+  .move-info p {
+    margin: 6px 0;
+    color: #ccc;
+    font-size: 14px;
+  }
+
+  .comment {
+    font-style: italic;
+    color: #aaa !important;
+  }
+
+  .tree-container {
+    flex: 1;
+    overflow: auto;          /* было overflow-y: auto; overflow-x: hidden */
+    padding-right: 6px;
+    padding-bottom: 6px;
+    min-height: 0;
+  }
+
+  .tree-container::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .tree-container::-webkit-scrollbar-corner {
+    background: #0f0f1e;
+  }
+
+  .tree-container::-webkit-scrollbar-track {
+    background: #0f0f1e;
+    border-radius: 4px;
+  }
+
+  .tree-container::-webkit-scrollbar-thumb {
+    background: #2a2a3e;
+    border-radius: 4px;
+  }
+
+  .tree-container::-webkit-scrollbar-thumb:hover {
+    background: #3a3a4e;
+  }
 </style>
