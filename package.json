@@ -17,7 +17,7 @@
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2",
     "chess.js": "^1.4.0",
-    "cm-chessboard": "^8.15.8"
+    "chessground": "^9.2.1"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.10",

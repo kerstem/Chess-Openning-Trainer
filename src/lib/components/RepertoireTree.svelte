@@ -23,54 +23,34 @@
             if (onDelete) onDelete(node);
         }
     }
-
-    function getMoveIcon(node: NodeTree): string {
-        if (node.is_player_move) return '👤';
-        return '🤖';
-    }
-
-    function getAnnotationBadges(node: NodeTree): string[] {
-        const badges: string[] = [];
-        if (node.is_common_mistake) badges.push('❌ Ошибка');
-        if (node.is_trap) badges.push('🪤 Ловушка');
-        if (node.is_bookmark) badges.push('📌 Закладка');
-        return badges;
-    }
 </script>
 
-<div class="repertoire-tree">
-    {#each tree as node, i (node.id)}
-        <div class="tree-branch">
-            <div 
-                class="tree-node {selectedNodeId === node.id ? 'selected' : ''}"
+<div class="rep-tree">
+    {#each tree as node (node.id)}
+        <div class="branch">
+            <div
+                class="node {selectedNodeId === node.id ? 'sel' : ''}"
                 onclick={() => handleClick(node)}
+                onkeydown={(e) => e.key === 'Enter' && handleClick(node)}
                 role="button"
                 tabindex="0"
-                onkeydown={(e) => e.key === 'Enter' && handleClick(node)}
+                title={node.comment ?? ''}
             >
-                <div class="node-content">
-                    <span class="move-icon">{getMoveIcon(node)}</span>
-                    <span class="move-number">{Math.floor(node.depth / 2) + 1}{node.depth % 2 === 0 ? '.' : '...'}</span>
-                    <span class="move-san">{node.move_san}</span>
-                    
-                    {#each getAnnotationBadges(node) as badge}
-                        <span class="badge">{badge}</span>
-                    {/each}
-                </div>
-                
-                <button 
-                    class="delete-btn"
-                    onclick={(e) => handleDelete(e, node)}
-                    title="Удалить ветку"
-                >
-                    🗑
-                </button>
+                <span class="num">{Math.floor(node.depth / 2) + 1}{node.depth % 2 === 0 ? '.' : '…'}</span>
+                <span class="san {node.is_player_move ? 'mine' : 'opp'}">{node.move_san}</span>
+
+                {#if node.is_common_mistake}<span class="dot" title="Частая ошибка">❌</span>{/if}
+                {#if node.is_trap}<span class="dot" title="Ловушка">🪤</span>{/if}
+                {#if node.is_bookmark}<span class="dot" title="Закладка">📌</span>{/if}
+                {#if node.comment}<span class="dot" title="Комментарий">💬</span>{/if}
+
+                <button class="del" onclick={(e) => handleDelete(e, node)} title="Удалить ветку">✕</button>
             </div>
-            
+
             {#if node.children.length > 0}
-                <div class="children">
-                    <RepertoireTree 
-                        tree={node.children} 
+                <div class="kids">
+                    <RepertoireTree
+                        tree={node.children}
                         {selectedNodeId}
                         {onSelect}
                         {onDelete}
@@ -82,88 +62,77 @@
 </div>
 
 <style>
-    .repertoire-tree {
+    .rep-tree {
         font-family: 'Courier New', monospace;
         user-select: none;
+        font-size: 12px;
     }
 
-    .tree-branch {
-        margin-left: 0;
-    }
-
-    .children {
-        margin-left: 20px;
-        border-left: 1px solid #333;
-        padding-left: 12px;
-    }
-
-    .tree-node {
+    .node {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        padding: 8px 12px;
-        margin: 2px 0;
-        border-radius: 6px;
+        gap: 6px;
+        padding: 2px 6px;
+        margin: 1px 0;
+        border-radius: 4px;
         cursor: pointer;
-        background: #1a1a2e;
-        transition: all 0.2s;
+        line-height: 18px;
     }
 
-    .tree-node:hover {
+    .node:hover {
         background: #16213e;
     }
 
-    .tree-node.selected {
+    .node.sel {
         background: #0f3460;
-        border-left: 3px solid #4fc3f7;
+        outline: 1px solid #4fc3f7;
     }
 
-    .node-content {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex: 1;
+    .num {
+        color: #666;
+        min-width: 26px;
+        font-size: 11px;
     }
 
-    .move-icon {
-        font-size: 14px;
+    .san {
+        font-weight: 600;
     }
 
-    .move-number {
-        color: #888;
-        font-size: 12px;
-        min-width: 30px;
+    .san.mine {
+        color: #eee;        /* наши ходы — яркие */
     }
 
-    .move-san {
-        font-weight: bold;
-        color: #eee;
-        font-size: 14px;
+    .san.opp {
+        color: #8899aa;     /* ходы соперника — приглушённые */
     }
 
-    .badge {
+    .dot {
         font-size: 10px;
-        padding: 2px 6px;
-        background: #333;
-        border-radius: 4px;
-        color: #aaa;
     }
 
-    .delete-btn {
+    .del {
+        margin-left: auto;
         background: transparent;
         border: none;
+        color: #888;
         cursor: pointer;
-        opacity: 0.3;
-        font-size: 14px;
-        padding: 4px;
-        transition: opacity 0.2s;
+        font-size: 11px;
+        padding: 0 4px;
+        opacity: 0;
     }
 
-    .delete-btn:hover {
-        opacity: 1;
-    }
-
-    .tree-node:hover .delete-btn {
+    .node:hover .del {
         opacity: 0.7;
+    }
+
+    .del:hover {
+        opacity: 1 !important;
+        color: #e94560;
+    }
+
+    .kids {
+        margin-left: 10px;
+        border-left: 1px solid #2a2a3e;
+        padding-left: 6px;
     }
 </style>

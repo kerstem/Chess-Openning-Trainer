@@ -49,7 +49,9 @@
         background: #1a1a2e;
         color: #eee;
         gap: 16px;
-        flex-wrap: wrap;  /* перенос если не помещается */
+        flex-wrap: nowrap;       /* было wrap */
+        flex-shrink: 0;          /* не сжимается */
+        overflow-x: auto;        /* при узком окне — горизонтальный скролл */
     }
 
     .nav-brand {
@@ -62,7 +64,7 @@
         display: flex;
         gap: 4px;
         flex: 1;
-        flex-wrap: wrap;  /* перенос кнопок */
+        flex-wrap: nowrap;       /* было wrap */
     }
 
     .nav-item .label {

@@ -1,13 +1,17 @@
 <script lang="ts">
     import { onMount, onDestroy } from 'svelte';
-    import { Chessboard, COLOR } from 'cm-chessboard';
-    import 'cm-chessboard/assets/chessboard.css';
+    import { Chessground } from 'chessground';
+    import type { Api } from 'chessground/api';
+    import type { Dests } from 'chessground/types';
+    import { Chess, type Square } from 'chess.js';
+    import 'chessground/assets/chessground.base.css';
+    import 'chessground/assets/chessground.brown.css'; // опционально, но лучше добавить
+    import 'chessground/assets/chessground.cburnett.css';
     import { START_FEN } from '$lib/chess';
 
     interface Props {
         fen?: string;
         orientation?: 'white' | 'black';
-        size?: number;
         interactive?: boolean;
         onMove?: (move: { from: string; to: string; promotion?: string }) => void;
     }
@@ -15,100 +19,104 @@
     let {
         fen = START_FEN,
         orientation = 'white',
-        size = 520,
         interactive = true,
         onMove,
     }: Props = $props();
 
-    let boardElement: HTMLDivElement;
-    let chessboard = $state<Chessboard | null>(null);
+    let el: HTMLDivElement;
+    let ground = $state<Api | null>(null);
 
-    // 'white' -> 'w', 'black' -> 'b' (внутренние коды cm-chessboard)
-    function colorCode(o: 'white' | 'black'): string {
-        return o === 'white' ? COLOR.white : COLOR.black;
-    }
-
-    async function loadPieceSprite() {
-        if (document.getElementById('chess-piece-sprite')) return;
+    function computeDests(fenStr: string): Dests {
+        const dests: Dests = new Map();
         try {
-            const response = await fetch('/cm-chessboard/assets/pieces/standard.svg');
-            if (!response.ok) return;
-            const svgText = await response.text();
-            const div = document.createElement('div');
-            div.id = 'chess-piece-sprite';
-            div.style.display = 'none';
-            div.innerHTML = svgText;
-            document.body.appendChild(div);
-        } catch (error) {
-            console.error('Ошибка загрузки спрайта:', error);
+            const chess = new Chess(fenStr);
+            for (const m of chess.moves({ verbose: true })) {
+                const arr = dests.get(m.from) ?? [];
+                arr.push(m.to);
+                dests.set(m.from, arr);
+            }
+        } catch {
+            // битый fen — пустые dests
         }
+        return dests;
     }
 
-    onMount(async () => {
-        await loadPieceSprite();
+    function turnColor(fenStr: string): 'white' | 'black' {
+        return fenStr.split(' ')[1] === 'b' ? 'black' : 'white';
+    }
 
-        chessboard = new Chessboard(boardElement, {
-            position: fen,
-            orientation: colorCode(orientation),   // ← вот тут 'w' или 'b'
-            style: {
-                cssClass: 'default',
-                showCoordinates: true,
+    onMount(() => {
+        ground = Chessground(el, {
+            fen,
+            orientation,
+            coordinates: true,
+            animation: { enabled: true, duration: 200 },
+            highlight: { lastMove: true, check: true },
+            movable: {
+                free: false,
+                color: 'both',
+                dests: computeDests(fen),
+                events: {
+                    after: (orig, dest) => {
+                        // Определяем превращение сами: пешка на последнюю горизонталь
+                        let promotion: string | undefined;
+                        try {
+                            const chess = new Chess(fen); // позиция ДО хода
+                            const piece = chess.get(orig as Square);
+                            if (piece?.type === 'p' && (dest[1] === '8' || dest[1] === '1')) {
+                                promotion = 'q'; // по умолчанию в ферзя
+                            }
+                        } catch {
+                            // игнорируем
+                        }
+                        onMove?.({ from: orig, to: dest, promotion });
+                    },
+                },
             },
         });
-
-        if (interactive) {
-            chessboard.enableMoveInput((event: any) => {
-                if (event.type === 'moveInputFinished') {
-                    const from = event.moveFromSquare ?? event.squareFrom;
-                    const to = event.moveToSquare ?? event.squareTo;
-                    const promotion = event.promotion ?? undefined;
-
-                    if (from && to && onMove) {
-                        onMove({ from, to, promotion });
-                    }
-                }
-                return true;
-            });
-        }
     });
 
     $effect(() => {
-        const board = chessboard;
-        const currentFen = fen;
-        if (!board) return;
-        board.setPosition(currentFen).catch(() => {});
+        const g = ground;
+        const f = fen;
+        if (!g) return;
+        g.set({
+            fen: f,
+            turnColor: turnColor(f),
+            movable: { dests: computeDests(f) },
+        });
     });
 
     $effect(() => {
-        const board = chessboard;
-        const orient = colorCode(orientation);   // ← 'w' или 'b'
-        if (!board) return;
-        board.setOrientation(orient, false).catch(() => {});
+        const g = ground;
+        const o = orientation;
+        if (!g) return;
+        g.set({ orientation: o });
     });
 
     onDestroy(() => {
-        if (chessboard) {
-            chessboard.destroy();
-        }
+        ground?.destroy();
     });
 
     export function setPosition(newFen: string) {
-        if (chessboard) {
-            chessboard.setPosition(newFen).catch(() => {});
-        }
+        // позиция обновляется реактивно через prop fen
     }
 
     export function setOrientation(newOrientation: 'white' | 'black') {
-        if (chessboard) {
-            chessboard.setOrientation(colorCode(newOrientation), false).catch(() => {});
-        }
+        ground?.set({ orientation: newOrientation });
     }
 </script>
 
-<div bind:this={boardElement} class="chessboard" style="width: {size}px; height: {size}px;"></div>
+<div bind:this={el} class="cg-host"></div>
 
 <style>
-    .chessboard {
-        max-width: 100%;
+    .cg-host {
+        width: 100%;
+        height: 100%;
+    }
+
+    .cg-host :global(.cg-wrap) {
+        width: 100%;
+        height: 100%;
     }
 </style>

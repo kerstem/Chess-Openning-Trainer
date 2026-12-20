@@ -57,6 +57,18 @@
         const isPlayerMove = selectedNode ? !selectedNode.is_player_move : true;
 
         try {
+            // Проверяем есть ли уже такой ход среди дочерних узлов
+            if (selectedNode) {
+                const existingChild = selectedNode.children.find(
+                    child => child.move_uci === moveUci
+                );
+                
+                if (existingChild) {
+                    handleSelectNode(existingChild);
+                    return;
+                }
+            }
+
             const newNode = await addMove({
                 repertoireId: repertoire.id,
                 parentId,
@@ -144,32 +156,20 @@
 
         <div class="board-panel">
             <div class="board-controls">
-                <button onclick={flipBoard} class="btn-small" title="Перевернуть доску">
+                <button onclick={flipBoard} class="btn-small">
                     ⟳ Перевернуть
                 </button>
-                <div class="size-controls">
-                    <button onclick={() => changeSize(-40)} class="btn-small">−</button>
-                    <input 
-                        type="range" 
-                        min="320" 
-                        max="800" 
-                        step="40" 
-                        bind:value={boardSize}
-                        class="size-slider"
-                    />
-                    <button onclick={() => changeSize(40)} class="btn-small">+</button>
-                    <span class="size-label">{boardSize}px</span>
-                </div>
             </div>
 
-            <ChessBoard 
-                bind:this={chessBoard}
-                fen={currentFen}
-                orientation={boardOrientation}
-                size={boardSize}
-                interactive={true}
-                onMove={handleAddMove}
-            />
+            <div class="board-resizer">
+                <ChessBoard 
+                    bind:this={chessBoard}
+                    fen={currentFen}
+                    orientation={boardOrientation}
+                    interactive={true}
+                    onMove={handleAddMove}
+                />
+            </div>
             
             <div class="move-info">
                 {#if selectedNode}
@@ -193,11 +193,13 @@
         height: 100%;
         display: flex;
         flex-direction: column;
-        padding: 20px;
+        overflow: hidden;
     }
 
     .editor-header {
-        margin-bottom: 20px;
+        padding: 16px 20px;
+        border-bottom: 1px solid #2a2a3e;
+        flex-shrink: 0;
     }
 
     h2 {
@@ -212,13 +214,16 @@
 
     .editor-content {
         flex: 1;
-        display: grid;
-        grid-template-columns: 300px 1fr;
+        display: flex;
         gap: 20px;
+        padding: 20px;
         min-height: 0;
+        overflow: hidden;
     }
 
     .tree-panel {
+        width: 320px;
+        flex-shrink: 0;
         background: #1a1a2e;
         border-radius: 12px;
         padding: 16px;
@@ -232,6 +237,7 @@
         justify-content: space-between;
         align-items: center;
         margin-bottom: 12px;
+        flex-shrink: 0;
     }
 
     .panel-header h3 {
@@ -253,7 +259,9 @@
     .tree-container {
         flex: 1;
         overflow-y: auto;
+        overflow-x: hidden;
         padding-right: 8px;
+        min-height: 0;
     }
 
     .empty {
@@ -264,17 +272,37 @@
     }
 
     .board-panel {
+        flex: 1;
         display: flex;
         flex-direction: column;
         align-items: center;
+        gap: 20px;
+        min-width: 0;
+        overflow: auto;
+    }
+
+    .board-controls {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+    }
+
+    .board-resizer {
+        resize: horizontal;      /* тянем только в сторону */
+        overflow: hidden;        /* обязательно для resize */
+        aspect-ratio: 1 / 1;     /* высота всегда = ширине */
+        width: 520px;
+        min-width: 320px;
+        max-width: 75vh;         /* не выше окна */
+        border: 2px solid #2a2a3e;
+        border-radius: 8px;
     }
 
     .move-info {
-        margin-top: 20px;
         padding: 16px;
         background: #1a1a2e;
         border-radius: 8px;
-        max-width: 500px;
+        max-width: 600px;
         width: 100%;
     }
 
@@ -288,40 +316,22 @@
         color: #aaa !important;
     }
 
-    .board-controls {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        width: 100%;
-        max-width: 600px;
-        margin-bottom: 12px;
-        gap: 16px;
+    /* Кастомный стиль для scrollbar */
+    .tree-container::-webkit-scrollbar {
+        width: 8px;
     }
 
-    .size-controls {
-        display: flex;
-        align-items: center;
-        gap: 8px;
+    .tree-container::-webkit-scrollbar-track {
+        background: #0f0f1e;
+        border-radius: 4px;
     }
 
-    .size-slider {
-        width: 120px;
-        accent-color: #e94560;
+    .tree-container::-webkit-scrollbar-thumb {
+        background: #2a2a3e;
+        border-radius: 4px;
     }
 
-    .size-label {
-        color: #888;
-        font-size: 12px;
-        min-width: 48px;
-    }
-
-    @media (max-width: 1024px) {
-        .editor-content {
-            grid-template-columns: 1fr;
-        }
-
-        .tree-panel {
-            max-height: 300px;
-        }
+    .tree-container::-webkit-scrollbar-thumb:hover {
+        background: #3a3a4e;
     }
 </style>
