@@ -180,3 +180,38 @@ export async function readTextFile(path: string): Promise<string> {
 export async function writeTextFile(path: string, content: string): Promise<void> {
   return await invoke('write_text_file', { path, content });
 }
+
+// Engine
+
+export async function getSettings(): Promise<Record<string, string>> {
+  return await invoke('get_settings');
+}
+
+export async function setSetting(
+  key: string,
+  value: string | number
+): Promise<void> {
+  await invoke('set_setting', { key, value: String(value) });
+}
+
+export async function checkStockfish(path: string): Promise<string> {
+  return await invoke('check_stockfish', { path });
+}
+
+export async function startEngine(): Promise<string> {
+  return await invoke('start_engine');
+}
+
+export async function stopEngine(): Promise<void> {
+  await invoke('stop_engine');
+}
+
+export interface EvalResult {
+  best_move: string;
+  score_cp: number | null;
+  mate_in: number | null;
+}
+
+export async function analyzePosition(fen: string): Promise<EvalResult> {
+  return await invoke('analyze_position', { fen });
+}

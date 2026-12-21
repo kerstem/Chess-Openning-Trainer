@@ -15,6 +15,8 @@
     writeTextFile,
   } from '$lib/api/tauri';
   import { parsePgnToImportTree } from '$lib/pgn';
+  import { analyzePosition, type EvalResult } from '$lib/api/tauri';
+  import { getSettings, setSetting } from '$lib/api/tauri';
 
   let repertoire = $state<Repertoire | null>(null);
   let tree = $state<NodeTree[]>([]);
@@ -40,11 +42,141 @@
   let treeResizeStartX = 0;
   let treeResizeStartWidth = DEFAULT_TREE;
 
+  // ===== Фильтры репертуара =====
+  const ALL_SPEEDS = ['bullet', 'blitz', 'rapid', 'classical'] as const;
+  type Speed = (typeof ALL_SPEEDS)[number];
+
+  const SPEED_LABELS: Record<Speed, string> = {
+    bullet: 'Bullet',
+    blitz: 'Blitz',
+    rapid: 'Rapid',
+    classical: 'Classical',
+  };
+
+  const FREQ_OPTIONS = [
+    { value: 0.1, label: '0.1% · 1 из 1000' },
+    { value: 0.25, label: '0.25% · 1 из 400' },
+    { value: 0.5, label: '0.5% · 1 из 200' },
+    { value: 1, label: '1% · 1 из 100' },
+    { value: 2, label: '2% · 1 из 50' },
+    { value: 5, label: '5% · 1 из 20' },
+  ];
+
+  const DEFAULT_FILTERS = {
+    speeds: ['blitz', 'rapid'] as Speed[],
+    ratingMin: 1600,
+    ratingMax: 2200,
+    frequency: 1,
+  };
+
+  let filterSpeeds = $state<Speed[]>([...DEFAULT_FILTERS.speeds]);
+  let filterRatingMin = $state(DEFAULT_FILTERS.ratingMin);
+  let filterRatingMax = $state(DEFAULT_FILTERS.ratingMax);
+  let filterFrequency = $state(DEFAULT_FILTERS.frequency);
+  let filtersLoaded = $state(false);
+  let filtersRepertoireId: number | null = null;
+  let filterSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function filterKey(id: number, suffix: string): string {
+    return `filter_${id}_${suffix}`;
+  }
+
+  async function loadFiltersForRepertoire(repId: number) {
+    filtersLoaded = false;
+    filtersRepertoireId = repId;
+
+    // Сброс к дефолтам, чтобы не утащить фильтры предыдущего репертуара
+    filterSpeeds = [...DEFAULT_FILTERS.speeds];
+    filterRatingMin = DEFAULT_FILTERS.ratingMin;
+    filterRatingMax = DEFAULT_FILTERS.ratingMax;
+    filterFrequency = DEFAULT_FILTERS.frequency;
+
+    try {
+      const s = await getSettings();
+
+      const speedsRaw = s[filterKey(repId, 'speeds')];
+      if (speedsRaw) {
+        const parsed = speedsRaw
+          .split(',')
+          .filter((x): x is Speed =>
+            (ALL_SPEEDS as readonly string[]).includes(x)
+          );
+        if (parsed.length) filterSpeeds = parsed;
+      }
+
+      const minRaw = s[filterKey(repId, 'rating_min')];
+      if (minRaw) {
+        const v = Number(minRaw);
+        if (!Number.isNaN(v)) filterRatingMin = v;
+      }
+
+      const maxRaw = s[filterKey(repId, 'rating_max')];
+      if (maxRaw) {
+        const v = Number(maxRaw);
+        if (!Number.isNaN(v)) filterRatingMax = v;
+      }
+
+      const freqRaw = s[filterKey(repId, 'frequency_pct')];
+      if (freqRaw) {
+        const v = Number(freqRaw);
+        if (!Number.isNaN(v)) filterFrequency = v;
+      }
+    } catch (e) {
+      console.error('Не удалось загрузить фильтры репертуара:', e);
+    } finally {
+      filtersLoaded = true;
+    }
+  }
+
+  function toggleSpeed(speed: Speed) {
+    if (filterSpeeds.includes(speed)) {
+      if (filterSpeeds.length <= 1) return;
+      filterSpeeds = filterSpeeds.filter((s) => s !== speed);
+    } else {
+      filterSpeeds = [...filterSpeeds, speed];
+    }
+    scheduleFilterSave();
+  }
+
+  function scheduleFilterSave() {
+    if (!filtersLoaded || !repertoire) return;
+    const repId = repertoire.id;
+
+    if (filterSaveTimer) clearTimeout(filterSaveTimer);
+    filterSaveTimer = setTimeout(async () => {
+      try {
+        await setSetting(filterKey(repId, 'speeds'), filterSpeeds.join(','));
+        await setSetting(filterKey(repId, 'rating_min'), String(filterRatingMin));
+        await setSetting(filterKey(repId, 'rating_max'), String(filterRatingMax));
+        await setSetting(
+          filterKey(repId, 'frequency_pct'),
+          String(filterFrequency)
+        );
+      } catch (e) {
+        console.error('Не удалось сохранить фильтры репертуара:', e);
+      }
+    }, 300);
+  }
+
+  // Оценка позиции от Stockfish
+  let evalResult = $state<EvalResult | null>(null);
+  let evalLoading = $state(false);
+  let pendingEvalFen = $state<string | null>(null);
+  let lastAnalyzedFen = '';
+
   onMount(async () => {
     if ($currentRepertoire) {
       repertoire = $currentRepertoire;
       boardOrientation = repertoire.color === 'black' ? 'black' : 'white';
+      await loadFiltersForRepertoire(repertoire.id);
       await loadTree();
+    }
+  });
+
+  $effect(() => {
+    const id = repertoire?.id;
+    if (id && id !== filtersRepertoireId) {
+      loadFiltersForRepertoire(id);
     }
   });
 
@@ -351,6 +483,52 @@
       alert(`Ошибка импорта PGN: ${e}`);
     }
   }
+
+  async function runEval(fen: string) {
+    if (evalLoading) {
+      pendingEvalFen = fen;
+      return;
+    }
+    evalLoading = true;
+    lastAnalyzedFen = fen;
+    try {
+      const res = await analyzePosition(fen);
+      if (lastAnalyzedFen === fen && currentFen === fen) {
+        evalResult = res;
+      }
+    } catch {
+      evalResult = null;
+    } finally {
+      evalLoading = false;
+      const pending = pendingEvalFen;
+      pendingEvalFen = null;
+      if (pending && pending !== lastAnalyzedFen) {
+        runEval(pending);
+      }
+    }
+  }
+
+  function formatEval(r: EvalResult | null, fen: string): string {
+    if (!r) return '—';
+    // Оценка Stockfish даётся с точки зрения стороны, чей ход.
+    // Приводим к белым: если ход чёрных — меняем знак.
+    const side = fen.split(' ')[1] === 'b' ? -1 : 1;
+
+    if (r.mate_in !== null) {
+      const m = r.mate_in * side;
+      return m > 0 ? `#${m}` : `#-${Math.abs(m)}`;
+    }
+    if (r.score_cp === null) return '—';
+    const cp = r.score_cp * side;
+    const v = cp / 100;
+    return (v >= 0 ? '+' : '') + v.toFixed(2);
+  }
+
+  $effect(() => {
+    const fen = currentFen;
+    const t = setTimeout(() => runEval(fen), 400);
+    return () => clearTimeout(t);
+  });
 </script>
 
 <div class="editor">
@@ -372,6 +550,55 @@
           </span>
         </div>
       {/if}
+
+      <div class="tree-filters">
+        <div class="filter-row">
+          <span class="filter-label">Контроль</span>
+          <div class="speed-chips">
+            {#each ALL_SPEEDS as speed}
+              <button
+                type="button"
+                class={['chip', filterSpeeds.includes(speed) && 'active']}
+                onclick={() => toggleSpeed(speed)}
+              >
+                {SPEED_LABELS[speed]}
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="filter-row">
+          <span class="filter-label">Рейтинг</span>
+          <div class="rating-row">
+            <input
+              type="number"
+              min="800"
+              max="3000"
+              step="100"
+              bind:value={filterRatingMin}
+              onchange={scheduleFilterSave}
+            />
+            <span class="rating-dash">–</span>
+            <input
+              type="number"
+              min="800"
+              max="3000"
+              step="100"
+              bind:value={filterRatingMax}
+              onchange={scheduleFilterSave}
+            />
+          </div>
+        </div>
+
+        <div class="filter-row">
+          <span class="filter-label">Частота</span>
+          <select class="freq-select" bind:value={filterFrequency} onchange={scheduleFilterSave}>
+            {#each FREQ_OPTIONS as opt}
+              <option value={opt.value}>{opt.label}</option>
+            {/each}
+          </select>
+        </div>
+      </div>
 
       <div class="tree-container">
         {#if tree.length > 0}
@@ -418,6 +645,16 @@
           📤 Экспорт PGN
         </button>
         <span class="size-badge">{boardSize}×{boardSize}</span>
+        <span class={['eval-badge', evalLoading && 'loading']}>
+          📊
+          {#if evalLoading}
+            …
+          {:else if evalResult}
+            {formatEval(evalResult, currentFen)}
+          {:else}
+            —
+          {/if}
+        </span>
       </div>
 
       <div class="board-frame">
@@ -739,5 +976,116 @@
 
   .tree-container::-webkit-scrollbar-thumb:hover {
     background: #3a3a4e;
+  }
+
+  .eval-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    background: #1a1a2e;
+    border: 1px solid #2a2a3e;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #9bb7ff;
+    font-variant-numeric: tabular-nums;
+    min-width: 64px;
+    justify-content: center;
+  }
+
+  .eval-badge.loading {
+    color: #6c7085;
+  }
+
+  .tree-filters {
+    flex-shrink: 0;
+    background: #131324;
+    border: 1px solid #2a2a3e;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .filter-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .filter-label {
+    flex-shrink: 0;
+    width: 62px;
+    font-size: 12px;
+    color: #8a8aa0;
+  }
+
+  .speed-chips {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    flex: 1;
+  }
+
+  .chip {
+    padding: 3px 8px;
+    font-size: 11px;
+    border-radius: 4px;
+    border: 1px solid #2a2a3e;
+    background: transparent;
+    color: #6c7085;
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+
+  .chip:hover {
+    border-color: #3d7eff;
+    color: #9bb7ff;
+  }
+
+  .chip.active {
+    background: #17345c;
+    border-color: #2d5f9e;
+    color: #e6eeff;
+  }
+
+  .rating-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .rating-row input {
+    flex: 1;
+    min-width: 0;
+    padding: 3px 6px;
+    background: #0f0f1e;
+    border: 1px solid #2a2a3e;
+    border-radius: 4px;
+    color: #e0e0e0;
+    font-size: 12px;
+    font-family: inherit;
+  }
+
+  .rating-dash {
+    color: #6c7085;
+    font-size: 12px;
+  }
+
+  .freq-select {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    background: #0f0f1e;
+    border: 1px solid #2a2a3e;
+    border-radius: 4px;
+    color: #e0e0e0;
+    font-size: 12px;
+    font-family: inherit;
   }
 </style>

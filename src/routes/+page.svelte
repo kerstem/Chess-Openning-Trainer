@@ -5,6 +5,7 @@
     import Home from '$lib/pages/Home.svelte';
     import Repertoires from '$lib/pages/Repertoires.svelte';
     import Editor from '$lib/pages/Editor.svelte';
+    import Settings from '$lib/pages/Settings.svelte';
 </script>
 
 {#if $currentScreen === 'home'}
@@ -22,7 +23,7 @@
 {:else if $currentScreen === 'analysis'}
     <div class="placeholder">📊 Анализ игр (в разработке)</div>
 {:else if $currentScreen === 'settings'}
-    <div class="placeholder">⚙️ Настройки (в разработке)</div>
+    <Settings />
 {/if}
 
 <style>

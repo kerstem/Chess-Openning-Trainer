@@ -2,6 +2,7 @@
 
 mod commands;
 mod db;
+mod engine;
 mod models;
 
 use rusqlite::Connection;
@@ -11,6 +12,7 @@ use tauri::Manager;
 /// Состояние приложения
 pub struct AppState {
     pub db: Mutex<Connection>,
+    pub engine: Mutex<Option<engine::EngineProcess>>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -34,6 +36,7 @@ pub fn run() {
             // Сохраняем в состояние
             app.manage(AppState {
                 db: Mutex::new(conn),
+                engine: Mutex::new(None),
             });
 
             println!("Приложение запущено успешно");
@@ -61,6 +64,13 @@ pub fn run() {
             commands::pgn::import_pgn_tree,
             commands::pgn::read_text_file,
             commands::pgn::write_text_file,
+            // Engine
+            commands::settings::get_settings,
+            commands::settings::set_setting,
+            commands::engine::check_stockfish,
+            commands::engine::start_engine,
+            commands::engine::stop_engine,
+            commands::engine::analyze_position,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

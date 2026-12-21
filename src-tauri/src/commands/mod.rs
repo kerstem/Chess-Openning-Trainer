@@ -1,4 +1,6 @@
+pub mod engine;
 pub mod nodes;
-pub mod repertoires;
-pub mod users;
 pub mod pgn;
+pub mod repertoires;
+pub mod settings;
+pub mod users;

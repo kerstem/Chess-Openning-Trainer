@@ -100,6 +100,12 @@ pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
         CREATE INDEX IF NOT EXISTS idx_nodes_fen ON nodes(fen);
         CREATE INDEX IF NOT EXISTS idx_training_due ON training_stats(due_date);
+
+        -- Настройки приложения
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
         ",
     )?;
 
