@@ -151,3 +151,31 @@ export interface NodeTree {
     updated_at: string;
     children: NodeTree[];
 }
+
+export interface ImportNode {
+  move_uci: string;
+  move_san: string;
+  fen: string;
+  is_player_move: boolean;
+  comment?: string | null;
+  children: ImportNode[];
+}
+
+export async function exportPgn(repertoireId: number): Promise<string> {
+  return invoke<string>('export_pgn', { repertoireId });
+}
+
+export async function importPgnTree(
+  repertoireId: number,
+  nodes: ImportNode[]
+): Promise<void> {
+  return invoke('import_pgn_tree', { repertoireId, nodes });
+}
+
+export async function readTextFile(path: string): Promise<string> {
+  return invoke<string>('read_text_file', { path });
+}
+
+export async function writeTextFile(path: string, content: string): Promise<void> {
+  return invoke('write_text_file', { path, content });
+}

@@ -19,6 +19,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // Путь к базе данных
             let app_data_dir = app.path().app_data_dir()?;
@@ -55,6 +56,11 @@ pub fn run() {
             commands::nodes::delete_node,
             commands::nodes::update_node_comment,
             commands::nodes::update_node_annotation,
+            // PGN
+            commands::pgn::export_pgn,
+            commands::pgn::import_pgn_tree,
+            commands::pgn::read_text_file,
+            commands::pgn::write_text_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

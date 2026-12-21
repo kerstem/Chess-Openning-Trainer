@@ -7,6 +7,14 @@
   import { getRepertoireTree, addMove, deleteNode } from '$lib/api/tauri';
   import type { NodeTree, Repertoire } from '$lib/api/tauri';
   import { START_FEN } from '$lib/chess';
+  import { open, save } from '@tauri-apps/plugin-dialog';
+  import {
+    exportPgn,
+    importPgnTree,
+    readTextFile,
+    writeTextFile,
+  } from '$lib/api/tauri';
+  import { parsePgnToImportTree } from '$lib/pgn';
 
   let repertoire = $state<Repertoire | null>(null);
   let tree = $state<NodeTree[]>([]);
@@ -297,6 +305,52 @@
     e.preventDefault();
     treeWidth = Math.max(MIN_TREE, Math.min(getMaxTreeWidth(), next));
   }
+
+  async function handleExportPgn() {
+    if (!repertoire) return;
+    try {
+      const path = await save({
+        defaultPath: `${repertoire.name}.pgn`,
+        filters: [{ name: 'PGN', extensions: ['pgn'] }],
+      });
+      if (!path) return;
+
+      const pgn = await exportPgn(repertoire.id);
+      await writeTextFile(path, pgn);
+      alert('PGN экспортирован');
+    } catch (e) {
+      console.error(e);
+      alert(`Ошибка экспорта PGN: ${e}`);
+    }
+  }
+
+  async function handleImportPgn() {
+    if (!repertoire) return;
+    try {
+      const picked = await open({
+        multiple: false,
+        filters: [{ name: 'PGN', extensions: ['pgn'] }],
+      });
+      if (!picked || Array.isArray(picked)) return;
+
+      const text = await readTextFile(picked);
+      const color: 'white' | 'black' =
+        repertoire.color === 'black' ? 'black' : 'white';
+      const nodes = parsePgnToImportTree(text, color);
+
+      if (nodes.length === 0) {
+        alert('В PGN не найдено ходов');
+        return;
+      }
+
+      await importPgnTree(repertoire.id, nodes);
+      await loadTree();
+      alert('PGN импортирован');
+    } catch (e) {
+      console.error(e);
+      alert(`Ошибка импорта PGN: ${e}`);
+    }
+  }
 </script>
 
 <div class="editor">
@@ -356,6 +410,12 @@
       <div class="board-controls">
         <button onclick={flipBoard} class="btn-small">
           ⟳ Перевернуть
+        </button>
+        <button onclick={handleImportPgn} class="btn-small">
+          📥 Импорт PGN
+        </button>
+        <button onclick={handleExportPgn} class="btn-small">
+          📤 Экспорт PGN
         </button>
         <span class="size-badge">{boardSize}×{boardSize}</span>
       </div>
