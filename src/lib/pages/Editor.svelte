@@ -13,6 +13,7 @@
     importPgnTree,
     readTextFile,
     writeTextFile,
+    updateRepertoire,
   } from '$lib/api/tauri';
   import { parsePgnToImportTree } from '$lib/pgn';
   import { analyzePosition, type EvalResult } from '$lib/api/tauri';
@@ -81,51 +82,23 @@
     return `filter_${id}_${suffix}`;
   }
 
-  async function loadFiltersForRepertoire(repId: number) {
-    filtersLoaded = false;
-    filtersRepertoireId = repId;
+  function applyFiltersFromRepertoire() {
+    const rep = repertoire;
+    if (!rep) return;
 
-    // Сброс к дефолтам, чтобы не утащить фильтры предыдущего репертуара
-    filterSpeeds = [...DEFAULT_FILTERS.speeds];
-    filterRatingMin = DEFAULT_FILTERS.ratingMin;
-    filterRatingMax = DEFAULT_FILTERS.ratingMax;
-    filterFrequency = DEFAULT_FILTERS.frequency;
+    const rawSpeeds = rep.time_control ?? 'blitz,rapid';
+    const parsed = String(rawSpeeds)
+      .split(',')
+      .map((s) => s.trim())
+      .filter((x): x is Speed => (ALL_SPEEDS as readonly string[]).includes(x));
 
-    try {
-      const s = await getSettings();
+    filterSpeeds = parsed.length ? parsed : [...DEFAULT_FILTERS.speeds];
+    filterRatingMin = rep.rating_min ?? DEFAULT_FILTERS.ratingMin;
+    filterRatingMax = rep.rating_max ?? DEFAULT_FILTERS.ratingMax;
+    filterFrequency = (rep.min_frequency ?? DEFAULT_FILTERS.frequency / 100) * 100;
 
-      const speedsRaw = s[filterKey(repId, 'speeds')];
-      if (speedsRaw) {
-        const parsed = speedsRaw
-          .split(',')
-          .filter((x): x is Speed =>
-            (ALL_SPEEDS as readonly string[]).includes(x)
-          );
-        if (parsed.length) filterSpeeds = parsed;
-      }
-
-      const minRaw = s[filterKey(repId, 'rating_min')];
-      if (minRaw) {
-        const v = Number(minRaw);
-        if (!Number.isNaN(v)) filterRatingMin = v;
-      }
-
-      const maxRaw = s[filterKey(repId, 'rating_max')];
-      if (maxRaw) {
-        const v = Number(maxRaw);
-        if (!Number.isNaN(v)) filterRatingMax = v;
-      }
-
-      const freqRaw = s[filterKey(repId, 'frequency_pct')];
-      if (freqRaw) {
-        const v = Number(freqRaw);
-        if (!Number.isNaN(v)) filterFrequency = v;
-      }
-    } catch (e) {
-      console.error('Не удалось загрузить фильтры репертуара:', e);
-    } finally {
-      filtersLoaded = true;
-    }
+    filtersLoaded = true;
+    filtersRepertoireId = rep.id;
   }
 
   function toggleSpeed(speed: Speed) {
@@ -139,21 +112,26 @@
   }
 
   function scheduleFilterSave() {
-    if (!filtersLoaded || !repertoire) return;
-    const repId = repertoire.id;
+    if (!filtersLoaded) return;
+    const rep = repertoire;
+    if (!rep) return;
+
+    const repId = rep.id;
 
     if (filterSaveTimer) clearTimeout(filterSaveTimer);
     filterSaveTimer = setTimeout(async () => {
       try {
-        await setSetting(filterKey(repId, 'speeds'), filterSpeeds.join(','));
-        await setSetting(filterKey(repId, 'rating_min'), String(filterRatingMin));
-        await setSetting(filterKey(repId, 'rating_max'), String(filterRatingMax));
-        await setSetting(
-          filterKey(repId, 'frequency_pct'),
-          String(filterFrequency)
-        );
+        const updated = await updateRepertoire({
+          id: repId,
+          timeControl: filterSpeeds.join(','),
+          ratingMin: filterRatingMin,
+          ratingMax: filterRatingMax,
+          minFrequency: filterFrequency / 100,
+        });
+        repertoire = updated;
+        currentRepertoire.set(updated);
       } catch (e) {
-        console.error('Не удалось сохранить фильтры репертуара:', e);
+        console.error('Не удалось обновить репертуар:', e);
       }
     }, 300);
   }
@@ -168,7 +146,7 @@
     if ($currentRepertoire) {
       repertoire = $currentRepertoire;
       boardOrientation = repertoire.color === 'black' ? 'black' : 'white';
-      await loadFiltersForRepertoire(repertoire.id);
+      applyFiltersFromRepertoire();
       await loadTree();
     }
   });
@@ -176,7 +154,7 @@
   $effect(() => {
     const id = repertoire?.id;
     if (id && id !== filtersRepertoireId) {
-      loadFiltersForRepertoire(id);
+      applyFiltersFromRepertoire();
     }
   });
 
@@ -529,6 +507,51 @@
     const t = setTimeout(() => runEval(fen), 400);
     return () => clearTimeout(t);
   });
+
+  let editingName = $state(false);
+  let nameDraft = $state('');
+
+  function startRename() {
+    if (!repertoire) return;
+    nameDraft = repertoire.name;
+    editingName = true;
+  }
+
+  async function saveName() {
+    const rep = repertoire;
+    const name = nameDraft.trim();
+    if (!rep || !name) {
+      editingName = false;
+      return;
+    }
+    try {
+      const updated = await updateRepertoire({ id: rep.id, name });
+      repertoire = updated;
+      currentRepertoire.set(updated);
+    } catch (e) {
+      console.error('Не удалось переименовать:', e);
+    }
+    editingName = false;
+  }
+
+  function cancelRename() {
+    editingName = false;
+    nameDraft = '';
+  }
+
+  async function toggleColor() {
+    const rep = repertoire;
+    if (!rep) return;
+    const newColor = rep.color === 'white' ? 'black' : 'white';
+    try {
+      const updated = await updateRepertoire({ id: rep.id, color: newColor });
+      repertoire = updated;
+      currentRepertoire.set(updated);
+      boardOrientation = newColor;
+    } catch (e) {
+      console.error('Не удалось сменить цвет:', e);
+    }
+  }
 </script>
 
 <div class="editor">
@@ -544,10 +567,24 @@
 
       {#if repertoire}
         <div class="tree-repertoire">
-          <span class="rep-name" title={repertoire.name}>{repertoire.name}</span>
-          <span class="rep-color">
-            {repertoire.color === 'white' ? '⬜ Белые' : '⬛ Чёрные'}
-          </span>
+          {#if editingName}
+            <input
+              class="rep-name-input"
+              bind:value={nameDraft}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') saveName();
+                if (e.key === 'Escape') cancelRename();
+              }}
+            />
+            <button class="icon-btn" onclick={saveName} title="Сохранить">✓</button>
+            <button class="icon-btn" onclick={cancelRename} title="Отмена">✕</button>
+          {:else}
+            <span class="rep-name" title={repertoire.name}>{repertoire.name}</span>
+            <button class="icon-btn" onclick={startRename} title="Переименовать">✏️</button>
+            <button class="rep-color-btn" onclick={toggleColor} title="Сменить цвет">
+              {repertoire.color === 'white' ? '⬜ Белые' : '⬛ Чёрные'}
+            </button>
+          {/if}
         </div>
       {/if}
 
@@ -800,12 +837,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
-  }
-
-  .rep-color {
-    color: #8a8aa0;
-    white-space: nowrap;
-    flex-shrink: 0;
   }
 
   .btn-small {
@@ -1088,4 +1119,49 @@
     font-size: 12px;
     font-family: inherit;
   }
+
+  .rep-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  background: #0f0f1e;
+  border: 1px solid #2a2a3e;
+  border-radius: 4px;
+  color: #e0e0e0;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.icon-btn {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: #8a8aa0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.icon-btn:hover {
+  background: #2a2a3e;
+  color: #cfd8ff;
+}
+
+.rep-color-btn {
+  flex-shrink: 0;
+  background: transparent;
+  border: 1px solid #2a2a3e;
+  border-radius: 4px;
+  color: #8a8aa0;
+  padding: 2px 6px;
+  cursor: pointer;
+  font-size: 11px;
+  font-family: inherit;
+}
+
+.rep-color-btn:hover {
+  border-color: #3d7eff;
+  color: #cfd8ff;
+}
 </style>

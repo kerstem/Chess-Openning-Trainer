@@ -52,6 +52,7 @@ pub fn run() {
             commands::repertoires::get_repertoires,
             commands::repertoires::create_repertoire,
             commands::repertoires::delete_repertoire,
+            commands::repertoires::update_repertoire,
             // Nodes
             commands::nodes::get_repertoire_tree,
             commands::nodes::get_children,

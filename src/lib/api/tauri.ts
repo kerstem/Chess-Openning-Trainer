@@ -40,6 +40,26 @@ export async function deleteRepertoire(repId: number): Promise<void> {
     return await invoke('delete_repertoire', { repId });
 }
 
+export async function updateRepertoire(params: {
+  id: number;
+  name?: string;
+  color?: string;
+  timeControl?: string;
+  ratingMin?: number;
+  ratingMax?: number;
+  minFrequency?: number;
+}): Promise<Repertoire> {
+  return await invoke('update_repertoire', {
+    id: params.id,
+    name: params.name ?? null,
+    color: params.color ?? null,
+    timeControl: params.timeControl ?? null,
+    ratingMin: params.ratingMin ?? null,
+    ratingMax: params.ratingMax ?? null,
+    minFrequency: params.minFrequency ?? null,
+  });
+}
+
 // ===== Types =====
 export interface User {
     id: number;
