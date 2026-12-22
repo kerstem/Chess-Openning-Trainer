@@ -55,8 +55,10 @@ fn build_ratings(min: i32, max: i32) -> String {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn get_explorer_moves(
     state: State<'_, AppState>,
+    user_id: i64,
     fen: String,
     speeds: String,
     rating_min: i32,
@@ -67,6 +69,17 @@ pub async fn get_explorer_moves(
     let moves_count = moves.unwrap_or(12);
     let ratings = build_ratings(rating_min, rating_max);
     let hash = format!("{}_{}_{}", speeds, ratings, moves_count);
+    let token: String = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        crate::db::users::get_user_by_id(&conn, user_id)
+            .map_err(|e| e.to_string())?
+            .and_then(|u| u.lichess_token)
+            .unwrap_or_default()
+    };
+
+    if token.trim().is_empty() {
+        return Err("Lichess токен не найден. Войдите через Lichess заново.".into());
+    }
 
     // 1. Проверяем кэш
     let cached: Option<String> = {
@@ -89,7 +102,12 @@ pub async fn get_explorer_moves(
         let client = reqwest::Client::new();
         let resp = client
             .get(&url)
-            .header("User-Agent", "ChessOpeningTrainer/0.1")
+            .header("Authorization", format!("Bearer {}", token))
+            .header(
+                "User-Agent",
+                "ChessOpeningTrainer/0.1 (https://github.com/kerstem/Chess-Openning-Trainer)",
+            )
+            .header("Accept", "application/json")
             .send()
             .await
             .map_err(|e| format!("Ошибка запроса к Lichess: {e}"))?;

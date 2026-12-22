@@ -3,7 +3,7 @@
   import { Chess } from 'chess.js';
   import ChessBoard from '$lib/components/ChessBoard.svelte';
   import RepertoireTree from '$lib/components/RepertoireTree.svelte';
-  import { currentRepertoire } from '$lib/stores/app';
+  import { currentRepertoire, currentUser } from '$lib/stores/app';
   import { getRepertoireTree, addMove, deleteNode } from '$lib/api/tauri';
   import type { NodeTree, Repertoire } from '$lib/api/tauri';
   import { START_FEN } from '$lib/chess';
@@ -594,13 +594,16 @@
   }
 
   async function loadExplorer() {
-    if (!repertoire) return;
+    const user = $currentUser;
+    if (!repertoire || !user) return;
+
     const reqId = ++explorerRequestId;
     explorerLoading = true;
     explorerError = null;
 
     try {
       const res = await getExplorerMoves({
+        userId: user.id,
         fen: currentFen,
         speeds: filterSpeeds.join(','),
         ratingMin: filterRatingMin,

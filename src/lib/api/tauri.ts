@@ -257,6 +257,7 @@ export interface ExplorerResult {
 }
 
 export async function getExplorerMoves(params: {
+  userId: number;
   fen: string;
   speeds: string;
   ratingMin: number;
@@ -265,6 +266,7 @@ export async function getExplorerMoves(params: {
   minFrequencyPct: number;
 }): Promise<ExplorerResult> {
   return await invoke('get_explorer_moves', {
+    userId: params.userId,
     fen: params.fen,
     speeds: params.speeds,
     ratingMin: params.ratingMin,
