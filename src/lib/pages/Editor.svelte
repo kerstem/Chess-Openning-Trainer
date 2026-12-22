@@ -199,6 +199,7 @@
   }
 
   async function loadTree() {
+    previewFen = null;
     if (!repertoire) return;
 
     tree = await getRepertoireTree(repertoire.id);
@@ -217,6 +218,7 @@
   }
 
   function handleSelectNode(node: NodeTree) {
+    previewFen = null;
     selectedNode = node;
     currentFen = node.fen;
   }
@@ -226,6 +228,7 @@
   }
 
   async function handleAddMove(move: { from: string; to: string; promotion?: string }) {
+    previewFen = null;
     if (!repertoire) return false;
 
     const moveUci = normalizeUci(move.from + move.to + (move.promotion || ''));
@@ -310,6 +313,7 @@
   }
 
   function handleBackToStart() {
+    previewFen = null;
     selectedNode = null;
     currentFen = START_FEN;
   }
@@ -558,11 +562,57 @@
     // ===== Ходы из Lichess Explorer =====
   let explorerMoves = $state<ExplorerMove[]>([]);
   let explorerTotal = $state(0);
+  let explorerWdl = $state({ white: 0, draws: 0, black: 0 });
   let explorerLoading = $state(false);
   let explorerError = $state<string | null>(null);
   let explorerRequestId = 0;
 
-  type ExplorerRow = ExplorerMove & { child: NodeTree | undefined };
+  type MoveEval = {
+    cp?: number | null;
+    mate?: number | null;
+    label?: string; // '??', '?', '!?', '!' — для будущей пометки ошибок
+  };
+
+  type ExplorerRow = ExplorerMove & {
+    child: NodeTree | undefined;
+    wdl: { whitePct: number; drawPct: number; blackPct: number };
+    eval?: MoveEval | null; // задел под Stockfish MultiPV
+  }
+
+  let previewFen = $state<string | null>(null);
+
+  function handleMoveHover(m: ExplorerRow | null) {
+    if (!m) {
+      previewFen = null;
+      return;
+    }
+    try {
+      const chess = new Chess(currentFen);
+      chess.move({
+        from: m.uci.slice(0, 2),
+        to: m.uci.slice(2, 4),
+        promotion: m.uci.length > 4 ? m.uci[4] : undefined,
+      });
+      previewFen = chess.fen();
+    } catch {
+      previewFen = null;
+    }
+  }
+
+  function formatGameCount(n: number): string {
+    if (n >= 1_000_000_000) {
+      const v = (n / 1_000_000_000).toFixed(1).replace('.', ',');
+      return `${v.endsWith(',0') ? v.slice(0, -2) : v} млрд`;
+    }
+    if (n >= 1_000_000) {
+      const v = (n / 1_000_000).toFixed(1).replace('.', ',');
+      return `${v.endsWith(',0') ? v.slice(0, -2) : v} млн`;
+    }
+    if (n >= 1_000) {
+      return `${Math.round(n / 1_000)} тыс.`;
+    }
+    return String(n);
+  }
 
   let explorerRows = $derived.by<ExplorerRow[]>(() => {
     const siblings = selectedNode ? selectedNode.children : tree;
@@ -570,10 +620,24 @@
     for (const c of siblings) {
       byUci.set(normalizeUci(c.move_uci), c);
     }
-    return explorerMoves.map((m) => ({
-      ...m,
-      child: byUci.get(normalizeUci(m.uci)),
-    }));
+    return explorerMoves.map((m) => {
+      const total = m.white + m.draws + m.black;
+      const wdl =
+        total > 0
+          ? {
+              whitePct: (m.white / total) * 100,
+              drawPct: (m.draws / total) * 100,
+              blackPct: (m.black / total) * 100,
+            }
+          : { whitePct: 0, drawPct: 0, blackPct: 0 };
+
+      return {
+        ...m,
+        child: byUci.get(normalizeUci(m.uci)),
+        wdl,
+        eval: null,
+      };
+    });
   });
 
   let turnLabel = $derived.by(() => {
@@ -619,6 +683,7 @@
       if (reqId !== explorerRequestId) return;
       explorerMoves = res.moves;
       explorerTotal = res.total;
+      explorerWdl = { white: res.white, draws: res.draws, black: res.black };
     } catch (e) {
       if (reqId !== explorerRequestId) return;
       explorerError = String(e);
@@ -788,9 +853,9 @@
           style:height={`${boardSize}px`}
         >
           <ChessBoard
-            fen={currentFen}
+            fen={previewFen ?? currentFen}
             orientation={boardOrientation}
-            interactive={true}
+            interactive={!previewFen}
             onMove={handleAddMove}
           />
         </div>
@@ -854,14 +919,59 @@
               type="button"
               class={['move-row', m.child && 'covered']}
               onclick={() => handleExplorerMoveClick(m, m.child)}
+              onmouseenter={() => handleMoveHover(m)}
+              onmouseleave={() => handleMoveHover(null)}
             >
               <span class="move-san">{m.san}</span>
-              <span class="move-freq">{m.frequency_pct.toFixed(1)}%</span>
+              <span class="move-freq">{Math.round(m.frequency_pct)}%</span>
+              <span class="move-count">{formatGameCount(m.count)}</span>
+
+              <div
+                class="wdl-bar"
+                title={`Белые ${m.wdl.whitePct.toFixed(1)}% · Ничьи ${m.wdl.drawPct.toFixed(1)}% · Чёрные ${m.wdl.blackPct.toFixed(1)}%`}
+              >
+                <span class="wdl-white" style:width={`${m.wdl.whitePct}%`}>
+                  {#if m.wdl.whitePct >= 14}
+                    {Math.round(m.wdl.whitePct)}%
+                  {/if}
+                </span>
+                <span class="wdl-draw" style:width={`${m.wdl.drawPct}%`}>
+                  {#if m.wdl.drawPct >= 16}
+                    {Math.round(m.wdl.drawPct)}%
+                  {/if}
+                </span>
+                <span class="wdl-black" style:width={`${m.wdl.blackPct}%`}>
+                  {#if m.wdl.blackPct >= 14}
+                    {Math.round(m.wdl.blackPct)}%
+                  {/if}
+                </span>
+              </div>
+
+              <!-- Задел под оценку Stockfish: появится, когда заполним m.eval -->
+              {#if m.eval?.label}
+                <span
+                  class={[
+                    'move-eval',
+                    (m.eval.label === '?' || m.eval.label === '??') && 'bad',
+                    (m.eval.label === '!' || m.eval.label === '!?') && 'good',
+                  ]}
+                  title="Оценка движка"
+                >
+                  {m.eval.label}
+                </span>
+              {:else if m.eval?.mate != null}
+                <span class="move-eval">#{m.eval.mate}</span>
+              {:else if m.eval?.cp != null}
+                <span class="move-eval">
+                  {m.eval.cp > 0 ? '+' : ''}{(m.eval.cp / 100).toFixed(1)}
+                </span>
+              {/if}
+
               <span
                 class={['move-status', m.child ? 'covered' : 'gap']}
                 title={m.child ? 'Есть в репертуаре' : 'Нет в репертуаре'}
               >
-                {m.child ? '✓' : '•'}
+                {m.child ? '✓' : ''}
               </span>
             </button>
           {/each}
@@ -1327,21 +1437,6 @@
   min-height: 0;
 }
 
-.move-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  cursor: pointer;
-  color: #9aa0b5;
-  font-size: 13px;
-  text-align: left;
-  font-family: inherit;
-}
-
 .move-row:hover {
   background: #20203a;
 }
@@ -1374,6 +1469,193 @@
 
 .move-status.gap {
   color: #ff8a9a;
+}
+
+.moves-error {
+  color: #ff8a9a;
+  font-size: 12px;
+}
+
+.moves-empty {
+  color: #666;
+  font-style: italic;
+  font-size: 13px;
+}
+
+.wdl-white {
+  background: #e8e0d0;
+}
+
+.wdl-draw {
+  background: #8a8aa0;
+}
+
+.wdl-black {
+  background: #3a3a4a;
+}
+
+.moves-panel {
+  width: 340px;
+  flex-shrink: 0;
+  background: #1a1a2e;
+  border: 1px solid #2a2a3e;
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  margin-left: 12px;
+}
+
+.moves-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.moves-header h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #e0e0e0;
+}
+
+.moves-loading {
+  font-size: 12px;
+  color: #6c7085;
+}
+
+.moves-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.move-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #cfd8ff;
+  font-size: 13px;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.move-row:hover {
+  background: #20203a;
+}
+
+.move-row.covered {
+  border-color: rgba(45, 95, 158, 0.7);
+  background: rgba(23, 52, 92, 0.25);
+}
+
+.move-san {
+  width: 44px;
+  flex-shrink: 0;
+  font-weight: 600;
+  color: #e6eeff;
+}
+
+.move-freq {
+  width: 34px;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 12px;
+  color: #a0a6ba;
+  font-variant-numeric: tabular-nums;
+}
+
+.move-count {
+  width: 64px;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 11px;
+  color: #6c7085;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wdl-bar {
+  flex: 1;
+  min-width: 92px;
+  height: 20px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  background: #2b2b36;
+  border: 1px solid #3a3a48;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.wdl-white,
+.wdl-draw,
+.wdl-black {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.wdl-white {
+  background: #e6e6e6;
+  color: #151515;
+}
+
+.wdl-draw {
+  background: #75757f;
+  color: #fff;
+}
+
+.wdl-black {
+  background: #2f2f38;
+  color: #f0f0f0;
+}
+
+.move-eval {
+  flex-shrink: 0;
+  min-width: 34px;
+  text-align: right;
+  font-size: 11px;
+  color: #9bb7ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.move-eval.good {
+  color: #7fd67f;
+  font-weight: 700;
+}
+
+.move-eval.bad {
+  color: #ff8a9a;
+  font-weight: 700;
+}
+
+.move-status {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 12px;
+}
+
+.move-status.covered {
+  color: #7fd67f;
 }
 
 .moves-error {

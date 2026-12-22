@@ -33,6 +33,9 @@ pub struct ExplorerMoveInfo {
 #[derive(Debug, Serialize)]
 pub struct ExplorerResult {
     pub total: u64,
+    pub white: u64,
+    pub draws: u64,
+    pub black: u64,
     pub moves: Vec<ExplorerMoveInfo>,
 }
 
@@ -144,7 +147,10 @@ pub async fn get_explorer_moves(
     let parsed: LichessResponse = serde_json::from_str(&raw_json)
         .map_err(|e| format!("Ошибка парсинга ответа Lichess: {e}"))?;
 
-    let total = parsed.white + parsed.draws + parsed.black;
+    let white = parsed.white;
+    let draws = parsed.draws;
+    let black = parsed.black;
+    let total = white + draws + black;
     let mut moves_info = Vec::new();
 
     for m in parsed.moves {
@@ -175,6 +181,9 @@ pub async fn get_explorer_moves(
 
     Ok(ExplorerResult {
         total,
+        white,
+        draws,
+        black,
         moves: moves_info,
     })
 }

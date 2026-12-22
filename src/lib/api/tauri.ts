@@ -253,6 +253,9 @@ export interface ExplorerMove {
 
 export interface ExplorerResult {
   total: number;
+  white: number;
+  draws: number;
+  black: number;
   moves: ExplorerMove[];
 }
 
