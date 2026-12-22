@@ -595,7 +595,12 @@
 
   async function loadExplorer() {
     const user = $currentUser;
-    if (!repertoire || !user) return;
+    if (!repertoire || !user) {
+      explorerLoading = false;
+      explorerMoves = [];
+      explorerError = null;
+      return;
+    }
 
     const reqId = ++explorerRequestId;
     explorerLoading = true;
@@ -624,6 +629,8 @@
   }
 
   $effect(() => {
+    void repertoire;
+    void $currentUser;
     void currentFen;
     void filterSpeeds;
     void filterRatingMin;

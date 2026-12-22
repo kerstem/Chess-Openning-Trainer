@@ -99,7 +99,12 @@ pub async fn get_explorer_moves(
             moves_count
         );
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .no_proxy()
+            .build()
+            .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))?;
+
         let resp = client
             .get(&url)
             .header("Authorization", format!("Bearer {}", token))
@@ -112,11 +117,19 @@ pub async fn get_explorer_moves(
             .await
             .map_err(|e| format!("Ошибка запроса к Lichess: {e}"))?;
 
-        if !resp.status().is_success() {
-            return Err(format!("Lichess вернул статус {}", resp.status()));
+        let status = resp.status();
+
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Ошибка чтения тела ответа Lichess (status {}): {e}", status))?;
+
+        if !status.is_success() {
+            let body = String::from_utf8_lossy(&bytes);
+            return Err(format!("Lichess вернул статус {}: {}", status, body));
         }
 
-        let text = resp.text().await.map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&bytes).to_string();
 
         // 3. Сохраняем в кэш
         {
