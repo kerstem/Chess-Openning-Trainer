@@ -235,3 +235,36 @@ export interface EvalResult {
 export async function analyzePosition(fen: string): Promise<EvalResult> {
   return await invoke('analyze_position', { fen });
 }
+
+export interface ExplorerMove {
+  uci: string;
+  san: string;
+  count: number;
+  frequency_pct: number;
+  white: number;
+  draws: number;
+  black: number;
+}
+
+export interface ExplorerResult {
+  total: number;
+  moves: ExplorerMove[];
+}
+
+export async function getExplorerMoves(params: {
+  fen: string;
+  speeds: string;
+  ratingMin: number;
+  ratingMax: number;
+  moves?: number;
+  minFrequencyPct: number;
+}): Promise<ExplorerResult> {
+  return await invoke('get_explorer_moves', {
+    fen: params.fen,
+    speeds: params.speeds,
+    ratingMin: params.ratingMin,
+    ratingMax: params.ratingMax,
+    moves: params.moves ?? 12,
+    minFrequencyPct: params.minFrequencyPct,
+  });
+}

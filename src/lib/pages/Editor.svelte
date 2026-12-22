@@ -14,6 +14,8 @@
     readTextFile,
     writeTextFile,
     updateRepertoire,
+    getExplorerMoves,
+    type ExplorerMove,
   } from '$lib/api/tauri';
   import { parsePgnToImportTree } from '$lib/pgn';
   import { analyzePosition, type EvalResult } from '$lib/api/tauri';
@@ -552,6 +554,81 @@
       console.error('Не удалось сменить цвет:', e);
     }
   }
+
+    // ===== Ходы из Lichess Explorer =====
+  let explorerMoves = $state<ExplorerMove[]>([]);
+  let explorerTotal = $state(0);
+  let explorerLoading = $state(false);
+  let explorerError = $state<string | null>(null);
+  let explorerRequestId = 0;
+
+  type ExplorerRow = ExplorerMove & { child: NodeTree | undefined };
+
+  let explorerRows = $derived.by<ExplorerRow[]>(() => {
+    const siblings = selectedNode ? selectedNode.children : tree;
+    const byUci = new Map<string, NodeTree>();
+    for (const c of siblings) {
+      byUci.set(normalizeUci(c.move_uci), c);
+    }
+    return explorerMoves.map((m) => ({
+      ...m,
+      child: byUci.get(normalizeUci(m.uci)),
+    }));
+  });
+
+  let turnLabel = $derived.by(() => {
+    if (!repertoire) return 'Ходы';
+    const turn = currentFen.split(' ')[1] === 'b' ? 'black' : 'white';
+    return turn === repertoire.color ? 'Ваши ходы' : 'Ходы соперника';
+  });
+
+  function handleExplorerMoveClick(m: ExplorerMove, child: NodeTree | undefined) {
+    if (child) {
+      handleSelectNode(child);
+      return;
+    }
+    const from = m.uci.slice(0, 2);
+    const to = m.uci.slice(2, 4);
+    const promotion = m.uci.length > 4 ? m.uci[4] : undefined;
+    handleAddMove({ from, to, promotion });
+  }
+
+  async function loadExplorer() {
+    if (!repertoire) return;
+    const reqId = ++explorerRequestId;
+    explorerLoading = true;
+    explorerError = null;
+
+    try {
+      const res = await getExplorerMoves({
+        fen: currentFen,
+        speeds: filterSpeeds.join(','),
+        ratingMin: filterRatingMin,
+        ratingMax: filterRatingMax,
+        moves: 12,
+        minFrequencyPct: filterFrequency,
+      });
+      if (reqId !== explorerRequestId) return;
+      explorerMoves = res.moves;
+      explorerTotal = res.total;
+    } catch (e) {
+      if (reqId !== explorerRequestId) return;
+      explorerError = String(e);
+      explorerMoves = [];
+    } finally {
+      if (reqId === explorerRequestId) explorerLoading = false;
+    }
+  }
+
+  $effect(() => {
+    void currentFen;
+    void filterSpeeds;
+    void filterRatingMin;
+    void filterRatingMax;
+    void filterFrequency;
+    const t = setTimeout(() => loadExplorer(), 300);
+    return () => clearTimeout(t);
+  });
 </script>
 
 <div class="editor">
@@ -669,7 +746,7 @@
       <span class="divider-grip"></span>
     </div>
 
-    <!-- ПРАВАЯ КОЛОНКА: доска -->
+    <!-- CРЕДНЯЯ КОЛОНКА: доска -->
     <main class="board-panel">
       <div class="board-controls">
         <button onclick={flipBoard} class="btn-small">
@@ -748,6 +825,39 @@
         {/if}
       </div>
     </main>
+    <aside class="moves-panel">
+      <div class="moves-header">
+        <h3>{turnLabel}</h3>
+        {#if explorerLoading}
+          <span class="moves-loading">…</span>
+        {/if}
+      </div>
+
+      {#if explorerError}
+        <p class="moves-error">{explorerError}</p>
+      {:else if explorerMoves.length === 0 && !explorerLoading}
+        <p class="moves-empty">Нет данных</p>
+      {:else}
+        <div class="moves-list">
+          {#each explorerRows as m (m.uci)}
+            <button
+              type="button"
+              class={['move-row', m.child && 'covered']}
+              onclick={() => handleExplorerMoveClick(m, m.child)}
+            >
+              <span class="move-san">{m.san}</span>
+              <span class="move-freq">{m.frequency_pct.toFixed(1)}%</span>
+              <span
+                class={['move-status', m.child ? 'covered' : 'gap']}
+                title={m.child ? 'Есть в репертуаре' : 'Нет в репертуаре'}
+              >
+                {m.child ? '✓' : '•'}
+              </span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </aside>
   </div>
 </div>
 
@@ -1163,5 +1273,107 @@
 .rep-color-btn:hover {
   border-color: #3d7eff;
   color: #cfd8ff;
+}
+
+.moves-panel {
+  width: 280px;
+  flex-shrink: 0;
+  background: #1a1a2e;
+  border: 1px solid #2a2a3e;
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  margin-left: 12px;
+}
+
+.moves-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.moves-header h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #e0e0e0;
+}
+
+.moves-loading {
+  font-size: 12px;
+  color: #6c7085;
+}
+
+.moves-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.move-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #9aa0b5;
+  font-size: 13px;
+  text-align: left;
+  font-family: inherit;
+}
+
+.move-row:hover {
+  background: #20203a;
+}
+
+.move-row.covered {
+  border-color: #2d5f9e;
+}
+
+.move-san {
+  flex: 1;
+  font-weight: 600;
+  color: #cfd8ff;
+}
+
+.move-freq {
+  font-size: 11px;
+  color: #6c7085;
+  font-variant-numeric: tabular-nums;
+}
+
+.move-status {
+  font-size: 12px;
+  width: 12px;
+  text-align: center;
+}
+
+.move-status.covered {
+  color: #7fd67f;
+}
+
+.move-status.gap {
+  color: #ff8a9a;
+}
+
+.moves-error {
+  color: #ff8a9a;
+  font-size: 12px;
+}
+
+.moves-empty {
+  color: #666;
+  font-style: italic;
+  font-size: 13px;
 }
 </style>

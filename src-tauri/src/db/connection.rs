@@ -106,6 +106,15 @@ pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        -- Кэш
+        CREATE TABLE IF NOT EXISTS explorer_cache (
+            fen TEXT NOT NULL,
+            params_hash TEXT NOT NULL,
+            data TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (fen, params_hash)
+        );
         ",
     )?;
 

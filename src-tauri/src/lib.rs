@@ -72,6 +72,8 @@ pub fn run() {
             commands::engine::start_engine,
             commands::engine::stop_engine,
             commands::engine::analyze_position,
+            // Explorer
+            commands::explorer::get_explorer_moves,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
