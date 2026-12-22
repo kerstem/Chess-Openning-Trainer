@@ -6,12 +6,17 @@ use std::path::Path;
 pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "
-        -- Локальные пользователи
+        -- Пользователи (профили привязаны к Lichess)
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             lichess_username TEXT,
             lichess_token TEXT,
+            lichess_id TEXT,
+            rating_blitz INTEGER,
+            rating_rapid INTEGER,
+            rating_bullet INTEGER,
+            rating_classical INTEGER,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
@@ -33,9 +38,9 @@ pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE TABLE IF NOT EXISTS repertoire_roots (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             repertoire_id INTEGER NOT NULL,
-            fen TEXT NOT NULL,              -- позиция ДО нашего первого хода
-            move_uci TEXT,                   -- наш первый ход (например 'b2b4')
-            response_to_move TEXT,           -- если играем за чёрных, против чего (например 'e2e4')
+            fen TEXT NOT NULL,
+            move_uci TEXT,
+            response_to_move TEXT,
             comment TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (repertoire_id) REFERENCES repertoires(id) ON DELETE CASCADE
@@ -46,34 +51,31 @@ pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             repertoire_id INTEGER NOT NULL,
             parent_id INTEGER,
-            fen TEXT NOT NULL,               -- позиция ПОСЛЕ хода
-            move_uci TEXT NOT NULL,          -- ход в UCI (например 'e2e4')
-            move_san TEXT NOT NULL,          -- ход в SAN (например 'e4')
-            is_player_move BOOLEAN NOT NULL, -- это ход игрока?
-            color TEXT NOT NULL,             -- 'white' или 'black'
+            fen TEXT NOT NULL,
+            move_uci TEXT NOT NULL,
+            move_san TEXT NOT NULL,
+            is_player_move BOOLEAN NOT NULL,
+            color TEXT NOT NULL,
             depth INTEGER DEFAULT 0,
-            
-            -- Статистика из Lichess
+
             total_games INTEGER DEFAULT 0,
             white_wins INTEGER DEFAULT 0,
             draws INTEGER DEFAULT 0,
             black_wins INTEGER DEFAULT 0,
             frequency REAL DEFAULT 0.0,
-            
-            -- Оценка движка
+
             engine_eval REAL,
             engine_best_move TEXT,
-            
-            -- Пометки
+
             annotation TEXT,
             is_common_mistake BOOLEAN DEFAULT FALSE,
             is_trap BOOLEAN DEFAULT FALSE,
             is_bookmark BOOLEAN DEFAULT FALSE,
             comment TEXT,
-            
+
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            
+
             FOREIGN KEY (repertoire_id) REFERENCES repertoires(id) ON DELETE CASCADE,
             FOREIGN KEY (parent_id) REFERENCES nodes(id) ON DELETE CASCADE,
             UNIQUE(repertoire_id, parent_id, move_uci)
@@ -94,20 +96,17 @@ pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
         );
 
         PRAGMA foreign_keys = ON;
-        
-        -- Индексы
+
         CREATE INDEX IF NOT EXISTS idx_nodes_repertoire ON nodes(repertoire_id);
         CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
         CREATE INDEX IF NOT EXISTS idx_nodes_fen ON nodes(fen);
         CREATE INDEX IF NOT EXISTS idx_training_due ON training_stats(due_date);
 
-        -- Настройки приложения
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
 
-        -- Кэш
         CREATE TABLE IF NOT EXISTS explorer_cache (
             fen TEXT NOT NULL,
             params_hash TEXT NOT NULL,
@@ -118,7 +117,34 @@ pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
         ",
     )?;
 
+    // Миграция для старых БД, где таблица users была без Lichess-колонок
+    ensure_user_columns(conn)?;
+
     log::info!("База данных инициализирована");
+    Ok(())
+}
+
+fn ensure_user_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let mut stmt = conn.prepare("PRAGMA table_info(users)")?;
+    let existing: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    let wanted = [
+        ("lichess_id", "TEXT"),
+        ("rating_blitz", "INTEGER"),
+        ("rating_rapid", "INTEGER"),
+        ("rating_bullet", "INTEGER"),
+        ("rating_classical", "INTEGER"),
+    ];
+
+    for (col, ty) in wanted {
+        if !existing.iter().any(|c| c == col) {
+            conn.execute(&format!("ALTER TABLE users ADD COLUMN {} {}", col, ty), [])?;
+        }
+    }
+
     Ok(())
 }
 

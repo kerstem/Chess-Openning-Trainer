@@ -22,6 +22,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_oauth::init())
         .setup(|app| {
             // Путь к базе данных
             let app_data_dir = app.path().app_data_dir()?;
@@ -74,6 +75,7 @@ pub fn run() {
             commands::engine::analyze_position,
             // Explorer
             commands::explorer::get_explorer_moves,
+            commands::oauth::exchange_lichess_code,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -61,13 +61,18 @@ export async function updateRepertoire(params: {
 }
 
 // ===== Types =====
-export interface User {
+  export interface User {
     id: number;
     name: string;
     lichess_username: string | null;
     lichess_token: string | null;
+    lichess_id: string | null;
+    rating_blitz: number | null;
+    rating_rapid: number | null;
+    rating_bullet: number | null;
+    rating_classical: number | null;
     created_at: string;
-}
+  }
 
 export interface Repertoire {
     id: number;
@@ -266,5 +271,17 @@ export async function getExplorerMoves(params: {
     ratingMax: params.ratingMax,
     moves: params.moves ?? 12,
     minFrequencyPct: params.minFrequencyPct,
+  });
+}
+
+export async function exchangeLichessCode(
+  code: string,
+  codeVerifier: string,
+  redirectUri: string
+): Promise<User> {
+  return await invoke('exchange_lichess_code', {
+    code,
+    codeVerifier,
+    redirectUri,
   });
 }
